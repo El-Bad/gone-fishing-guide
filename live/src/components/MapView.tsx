@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { MAPS, loadMarkers, worldToPct, type MapId, type Marker } from "../gameData";
+import { BAIT_SCORE, MAPS, loadMarkers, worldToPct, type MapId, type Marker } from "../gameData";
 import type { Catch, Member } from "../session";
 import { ago, lb } from "../util";
 
@@ -14,10 +14,27 @@ const MK: Record<string, [label: string, color: string]> = {
 };
 const LABELLED = new Set(["structure", "custom", "vehicle", "depth", "bait"]);
 // bait spawns are labelled with what spawns there ("Worm Bait" -> "Worm")
-const labelText = (m: Marker) => (m.c === "bait" ? m.l.replace(/\s*\bbait\b/i, "").trim() || m.l : m.l);
-// keep in sync with the depth chart bands (scripts/fetch_maps.py)
-const DBANDS: [string, string][] = [["0", "rgb(186,230,253)"], ["500", "rgb(125,211,252)"], ["1k", "rgb(56,189,248)"], ["2k", "rgb(37,99,235)"], ["2.5k", "rgb(250,204,21)"], ["3.5k", "rgb(245,158,11)"], ["4.5k", "rgb(239,68,68)"], ["6k+", "rgb(190,24,93)"]];
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const labelText = (m: Marker) => (m.c === "bait" ? cap(m.l.replace(/\s*\bbait\b/i, "").trim() || m.l) : m.l);
 const baitKey = (l: string) => l.replace(/\(.*?\)/g, "").replace(/\bbait\b/gi, "").replace(/inside.*$/i, "").trim().toLowerCase().replace(/s$/, "") || l.toLowerCase();
+// bait score for a spawn label like "Penguin, Baby Penguin" (best of what spawns there); map labels that
+// differ from the bait names in data.js are aliased
+const BAIT_ALIAS: Record<string, string> = {
+  frog: "bull frog", roach: "cockroach", anteater: "ant eater", "dart frog": "dart", "desert tortoise": "desert turtle",
+  "baby gator": "croc bait", gorilla: "gorilla",
+};
+function baitScore(label: string): number | null {
+  let best: number | null = null;
+  for (const part of label.split(",")) {
+    const n = part.replace(/\(.*?\)/g, "").replace(/\bbait\b/gi, "").replace(/inside.*$/i, "").trim().toLowerCase();
+    const k = BAIT_ALIAS[n] ?? n;
+    const v = BAIT_SCORE[k] ?? BAIT_SCORE[k.replace(/s$/, "")];
+    if (v != null && (best == null || v > best)) best = v;
+  }
+  return best;
+}
+const BAIT_CHOICE_KEY = "gfl-baitshow";
+const MIN_BAIT_SCORE = 30; // by default only bait worth 30+ is shown (unscored spawns count as below)
 type Vis = Record<string, boolean>;
 const VIS_KEY = "gfl-mapview";
 const DEFAULT_VIS: Vis = { structure: true, custom: true, vehicle: true, bait: true, enemy: true, depth: true, heat: true, labels: true };
@@ -35,15 +52,43 @@ export function MapView({ map, catches, members, now, focusId, selected, tabs = 
   const [vis, setVis] = useState<Vis>(loadVis); // everything on by default, like the field guide
   const toggle = (k: string) => setVis((v) => { const n = { ...v, [k]: !v[k] }; localStorage.setItem(VIS_KEY, JSON.stringify(n)); return n; });
   const [bait, setBait] = useState<string | null>(null);
-  const [info, setInfo] = useState<string>("Drag to move · scroll to zoom");
+  const [baitOpen, setBaitOpen] = useState(false);
+  // your own show/hide choices per bait type; anything you haven't chosen follows the default (MIN_BAIT_SCORE)
+  const [baitChoice, setBaitChoice] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem(BAIT_CHOICE_KEY) || "{}"); } catch { return {}; } });
+  const saveChoice = (c: Record<string, boolean>) => { setBaitChoice(c); localStorage.setItem(BAIT_CHOICE_KEY, JSON.stringify(c)); };
+  const baitRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => { // close the bait list when clicking anywhere else
+    if (!baitOpen) return;
+    const off = (e: MouseEvent) => { if (!baitRef.current?.contains(e.target as Node)) setBaitOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setBaitOpen(false); };
+    document.addEventListener("mousedown", off); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", off); document.removeEventListener("keydown", esc); };
+  }, [baitOpen]);
+  const findBait = (k: string) => {
+    if (bait === k) { setBait(null); return; }
+    setBait(k);
+    const ms = markers.filter((m) => m.c === "bait" && baitKey(m.l) === k);
+    if (!ms.length) return;
+    const xs = ms.map((m) => m.x), ys = ms.map((m) => m.y);
+    const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 12);
+    touched.current = true;
+    centerOn((Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...ys) + Math.min(...ys)) / 2, Math.min(4, 70 / span));
+  };
 
   useEffect(() => { setBait(null); loadMarkers().then((m) => setMarkers(m[map]?.markers ?? [])); }, [map]);
   const cats = useMemo(() => Object.keys(MK).filter((k) => markers.some((m) => m.c === k)), [markers]);
   const baits = useMemo(() => {
-    const g = new Map<string, { label: string; n: number }>();
-    for (const m of markers) if (m.c === "bait") { const k = baitKey(m.l); const e = g.get(k) ?? { label: m.l.replace(/\s*\(.*?\)/, "").replace(/\s*bait$/i, ""), n: 0 }; e.n++; g.set(k, e); }
-    return [...g.entries()].sort((a, b) => a[1].label.localeCompare(b[1].label));
+    const g = new Map<string, { label: string; n: number; score: number | null }>();
+    for (const m of markers) if (m.c === "bait") { const k = baitKey(m.l); const e = g.get(k) ?? { label: cap(m.l.replace(/\s*\(.*?\)/, "").replace(/\s*bait$/i, "")), n: 0, score: baitScore(m.l) }; e.n++; g.set(k, e); }
+    // most valuable bait first; unknown scores last
+    return [...g.entries()].sort((a, b) => (b[1].score ?? -1) - (a[1].score ?? -1) || a[1].label.localeCompare(b[1].label));
   }, [markers]);
+  const hiddenBait = useMemo(
+    () => new Set(baits.filter(([b, g]) => !(baitChoice[b] ?? (g.score ?? 0) >= MIN_BAIT_SCORE)).map(([b]) => b)),
+    [baits, baitChoice],
+  );
+  const toggleBait = (k: string) => saveChoice({ ...baitChoice, [k]: hiddenBait.has(k) });
+  const setAllBait = (show: boolean) => saveChoice({ ...baitChoice, ...Object.fromEntries(baits.map(([b]) => [b, show])) });
 
   const dots = useMemo(() => catches.filter((c) => c.x != null && c.y != null).map((c) => ({ c, p: worldToPct(map, c.x!, c.y!) })), [catches, map]);
   const maxW = Math.max(1, ...dots.map((d) => d.c.weight));
@@ -108,12 +153,11 @@ export function MapView({ map, catches, members, now, focusId, selected, tabs = 
   useEffect(() => {
     if (focusId == null) return;
     const d = dots.find((x) => x.c.id === focusId);
-    if (d) { touched.current = true; centerOn(d.p.x, d.p.y, Math.max(3, t.current.s)); setInfo(describe(d.c)); }
+    if (d) { touched.current = true; centerOn(d.p.x, d.p.y, Math.max(3, t.current.s)); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusId]);
 
   const describe = (c: Catch) => `${members[c.pid]?.name ?? c.pid}: ${c.fish} · ${lb(c.weight)} · ${c.bait ?? "?"}${c.depth != null ? ` · depth ${Math.round(c.depth)}` : ""} · day ${c.day} · ${ago(c.at, now)}`;
-  const withPos = dots.length, without = catches.length - withPos;
 
   return (
     <div className="mapbox">
@@ -121,7 +165,34 @@ export function MapView({ map, catches, members, now, focusId, selected, tabs = 
         {tabs.length ? <div className="maptabs" role="tablist" aria-label="Map">{tabs.map((t) => <button key={t.id} role="tab" aria-selected={t.on} aria-pressed={t.on} style={{ ["--mc" as string]: t.color }} onClick={t.pick} title={`${t.name}${t.here ? " (where you are)" : ""}${t.count ? `: ${t.count} catches this session` : ""}`}>{t.here && <i className="here" />}{t.name}{t.count ? <small>{t.count}</small> : null}</button>)}</div> : <h2>{MAPS[map].name}</h2>}
         <span className="grow" />
         <div className="mapopts">
-          {cats.map((k) => <button key={k} className="tg" style={{ ["--c" as string]: MK[k][1] }} aria-pressed={vis[k]} onClick={() => toggle(k)}><i />{MK[k][0]}</button>)}
+          {cats.map((k) => k !== "bait" || !baits.length
+            ? <button key={k} className="tg" style={{ ["--c" as string]: MK[k][1] }} aria-pressed={vis[k]} onClick={() => toggle(k)}><i />{MK[k][0]}</button>
+            : (
+              <span key={k} className="tgsplit" ref={baitRef} style={{ ["--c" as string]: MK[k][1] }}>
+                <button className="tg" aria-pressed={vis[k]} onClick={() => toggle(k)}><i />{MK[k][0]}{hiddenBait.size > 0 && baits.some(([b]) => hiddenBait.has(b)) ? <small className="cnt">{baits.filter(([b]) => !hiddenBait.has(b)).length}/{baits.length}</small> : null}</button>
+                <button className="tg caret" aria-pressed={vis[k]} aria-haspopup="true" aria-expanded={baitOpen} title="Choose which bait spawns to show" onClick={() => setBaitOpen((o) => !o)}>▾</button>
+                {baitOpen && (
+                  <div className="baitmenu" role="group" aria-label="Bait spawns to show">
+                    <div className="bmhead">
+                      <span className="eyebrow">Sorted by bait value</span>
+                      <button onClick={() => setAllBait(true)}>All</button>
+                      <button onClick={() => setAllBait(false)}>None</button>
+                    </div>
+                    {baits.map(([b, g]) => (
+                      <div key={b} className={`bmrow${bait === b ? " on" : ""}`}>
+                        <label>
+                          <input type="checkbox" checked={!hiddenBait.has(b)} onChange={() => toggleBait(b)} />
+                          <span className="bmname">{g.label}</span>
+                          {g.n > 1 && <small>×{g.n}</small>}
+                        </label>
+                        <span className="bmscore" title="Bait value (score)">{g.score ?? "?"}</span>
+                        <button className="bmfind" title={bait === b ? "Stop highlighting" : `Zoom to ${g.label}`} aria-pressed={bait === b} onClick={() => findBait(b)}>⌖</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </span>
+            ))}
           <button className="tg" style={{ ["--c" as string]: "#facc15" }} aria-pressed={vis.heat} onClick={() => toggle("heat")}>Depth chart</button>
           <button className="tg" aria-pressed={vis.labels} onClick={() => toggle("labels")}>Labels</button>
         </div>
@@ -132,11 +203,11 @@ export function MapView({ map, catches, members, now, focusId, selected, tabs = 
           <img className="depth" src={`/maps/${map}-depth.webp`} alt="" draggable={false} style={{ opacity: vis.heat ? 0.6 : 0 }} />
           {markers.map((m, i) => {
             const hl = bait != null && m.c === "bait" && baitKey(m.l) === bait;
-            if (!vis[m.c] && !hl) return null;
+            if ((!vis[m.c] || (m.c === "bait" && hiddenBait.has(baitKey(m.l)))) && !hl) return null;
             return (
               <span key={i}>
                 <button className={`mk ${m.c}${hl ? " hl" : ""}`} style={{ left: `${m.x}%`, top: `${m.y}%`, ["--c" as string]: MK[m.c]?.[1] ?? "#fff" }}
-                  title={m.l} aria-label={m.l} onClick={() => setInfo(`${m.l} · ${MK[m.c]?.[0] ?? m.c}`)} />
+                  title={m.l} aria-label={m.l} />
                 {vis.labels && LABELLED.has(m.c) && <span className={`mlabel ${m.c}`} style={{ left: `${m.x}%`, top: `${m.y}%` }}>{labelText(m)}</span>}
               </span>
             );
@@ -146,8 +217,7 @@ export function MapView({ map, catches, members, now, focusId, selected, tabs = 
             const fresh = c.fresh && now - c.fresh < 60_000;
             return (
               <button key={c.id} className={`cdot${fresh ? " fresh" : ""}${c.id === focusId ? " focus" : ""}${selected && c.pid !== selected ? " dim" : ""}`} title={describe(c)} aria-label={describe(c)}
-                style={{ left: `${p.x}%`, top: `${p.y}%`, width: size, height: size, background: members[c.pid]?.color ?? "#fff" }}
-                onClick={() => setInfo(describe(c))} />
+                style={{ left: `${p.x}%`, top: `${p.y}%`, width: size, height: size, background: members[c.pid]?.color ?? "#fff" }} />
             );
           })}
         </div>
@@ -157,40 +227,6 @@ export function MapView({ map, catches, members, now, focusId, selected, tabs = 
           <button title="Zoom out" onClick={() => { touched.current = true; const v = viewRef.current!; zoomAt(t.current.s / 1.6, v.clientWidth / 2, v.clientHeight / 2); }}>−</button>
           <button title="Whole map" onClick={() => { touched.current = true; fit(); }}>⤢</button>
         </div>
-      </div>
-      <div className="mapinfo">
-        <span>{info}</span>
-        <span className="eyebrow">{withPos} catch{withPos === 1 ? "" : "es"} placed{without > 0 ? ` · ${without} still loading` : ""}</span>
-      </div>
-      {vis.heat && (
-        <div className="dlegend">
-          <span>Deepest catches logged:</span>
-          <span className="dscale">{DBANDS.map(([l, c]) => <span key={l} style={{ ["--c" as string]: c }}><i /><small>{l}</small></span>)}</span>
-          <span>White lines = 2,500 (big fish) and 4,500.</span>
-        </div>
-      )}
-      {baits.length > 0 && (
-        <div className="baitchips">
-          <span className="eyebrow">Find bait:</span>
-          {baits.map(([k, g]) => (
-            <button key={k} className="chip" aria-pressed={bait === k} onClick={() => {
-              if (bait === k) { setBait(null); return; }
-              setBait(k);
-              const ms = markers.filter((m) => m.c === "bait" && baitKey(m.l) === k);
-              const xs = ms.map((m) => m.x), ys = ms.map((m) => m.y);
-              const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 12);
-              touched.current = true;
-              centerOn((Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...ys) + Math.min(...ys)) / 2, Math.min(4, 70 / span));
-              setInfo(`${g.label}: ${ms.length} spawn${ms.length > 1 ? "s" : ""} highlighted`);
-            }}>{g.label}{g.n > 1 ? ` ×${g.n}` : ""}</button>
-          ))}
-        </div>
-      )}
-      <div className="legend">
-        {Object.values(members).filter((m) => m.status !== "ignored").map((m) => (
-          <span key={m.pid}><i style={{ background: m.color }} />{m.name}</span>
-        ))}
-        <span className="eyebrow">Dot size = weight</span>
       </div>
     </div>
   );

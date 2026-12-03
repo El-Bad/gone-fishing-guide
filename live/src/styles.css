@@ -328,3 +328,32 @@ a.btn{text-decoration:none;color:inherit}
 .baitchips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;align-items:center}
 .baitchips .chip{cursor:pointer;background:var(--bg);color:var(--ink)}
 .baitchips .chip[aria-pressed="true"]{border-color:#10b981;background:color-mix(in srgb,#10b981 18%,transparent)}
+
+/* bait finder: dropdown on the "Bait spawns" toggle */
+.tgsplit{position:relative;display:inline-flex}
+.tgsplit>.tg:first-child{border-top-right-radius:0;border-bottom-right-radius:0;border-right:0}
+.tgsplit>.tg.caret{border-top-left-radius:0;border-bottom-left-radius:0;padding:3px 7px}
+.baitmenu{position:absolute;right:0;top:calc(100% + 4px);z-index:20;min-width:190px;max-height:min(60vh,420px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 10px 30px rgba(0,0,0,.45);padding:4px}
+.baitmenu button{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;border:0;background:none;color:var(--ink);font:500 13px var(--font-body);padding:6px 8px;border-radius:4px;cursor:pointer}
+.baitmenu button:hover{background:color-mix(in srgb,#10b981 14%,transparent)}
+.baitmenu button[aria-selected="true"]{background:color-mix(in srgb,#10b981 24%,transparent)}
+.baitmenu small{color:var(--muted);font:500 11px var(--font-mono)}
+.baitmenu .clear{color:var(--muted);border-bottom:1px solid var(--line);border-radius:0;margin-bottom:2px}
+
+/* bait checklist */
+.baitmenu{min-width:250px;padding:0}
+.bmhead{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel);z-index:1}
+.bmhead .eyebrow{margin-right:auto;font-size:10px}
+.bmhead button{border:1px solid var(--line);background:none;color:var(--ink);font:600 11.5px var(--font-display);padding:2px 8px;border-radius:999px;cursor:pointer;width:auto}
+.bmhead button:hover{border-color:#10b981}
+.bmrow{display:flex;align-items:center;gap:6px;padding:2px 6px 2px 8px}
+.bmrow:hover{background:color-mix(in srgb,#10b981 10%,transparent)}
+.bmrow.on{background:color-mix(in srgb,#10b981 22%,transparent)}
+.bmrow label{display:flex;align-items:center;gap:7px;flex:1;min-width:0;cursor:pointer;padding:4px 0;font:500 13px var(--font-body)}
+.bmrow input{accent-color:#10b981;margin:0}
+.bmname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bmrow small{color:var(--muted);font:500 11px var(--font-mono)}
+.bmscore{font:600 11px var(--font-mono);color:#6ee7a0;min-width:22px;text-align:right}
+.baitmenu .bmfind{width:auto;border:0;background:none;color:var(--muted);font-size:14px;padding:2px 4px;cursor:pointer;border-radius:4px}
+.baitmenu .bmfind:hover,.baitmenu .bmfind[aria-pressed="true"]{color:#10b981}
+.tg small.cnt{font:600 10px var(--font-mono);opacity:.8;margin-left:2px}
