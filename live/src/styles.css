@@ -376,9 +376,10 @@ a.btn{text-decoration:none;color:inherit}
 .mapopts{position:absolute;top:10px;right:56px;z-index:7;display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-start;align-items:flex-start;pointer-events:none}
 .mapopts>*{pointer-events:auto}
 /* high contrast on any background, still a little see-through */
-.mapopts .tg{background:rgba(8,12,14,.82);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);color:#f2f5f3;border:1px solid rgba(255,255,255,.28);box-shadow:0 2px 8px rgba(0,0,0,.55);text-shadow:0 1px 1px rgba(0,0,0,.6)}
-.mapopts .tg i{box-shadow:0 0 0 1.5px rgba(255,255,255,.85)}
-.mapopts .tg[aria-pressed="true"]{background:rgba(8,12,14,.86);border-color:var(--c,#3fb6a8);box-shadow:0 2px 8px rgba(0,0,0,.55),inset 0 0 0 1px var(--c,#3fb6a8)}
-.mapopts .tg[aria-pressed="false"]{color:rgba(242,245,243,.6)}
+/* crisp on any background: whole-pixel borders, no blur or text shadow (those render jagged in Chrome) */
+.mapopts .tg{background:rgba(10,14,16,.88);color:#f2f5f3;border:1px solid rgba(255,255,255,.3);box-shadow:0 2px 6px rgba(0,0,0,.5);font-weight:600;-webkit-font-smoothing:antialiased}
+.mapopts .tg i{width:10px;height:10px;box-sizing:border-box;border:2px solid #fff;box-shadow:none}
+.mapopts .tg[aria-pressed="true"]{border-color:var(--c,#3fb6a8)}
+.mapopts .tg[aria-pressed="false"]{color:rgba(242,245,243,.62)}
 .mapopts .tg[aria-pressed="false"] i{opacity:.45}
 .mapopts .tgsplit>.tg:first-child{border-right:0}
