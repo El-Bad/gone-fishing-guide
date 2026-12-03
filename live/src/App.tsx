@@ -86,12 +86,12 @@ export function App() {
         <div className="stage">
           <div className="mapcol">
             <MapView key={map} map={map} catches={catches.filter((c) => mapId(c.map) === map)} members={members} now={now} focusId={focus} selected={sel}
-              insetLeft={feedOpen ? 320 : 0}
+              insetLeft={feedOpen ? 370 : 0}
+              stats={<GroupTotals catches={sel ? catches.filter((c) => c.pid === sel) : catches} members={members} start={s.sessionStart} now={now} label={`${sel ? `${members[sel]?.name} this session` : "Whole group this session"}${included.length ? ` + ${included.length} past` : ""}`} />}
               overlay={<Feed catches={catches} members={members} now={now} selected={sel} onPick={pick} open={feedOpen} onToggle={toggleFeed} />}
               tabs={(Object.keys(MAPS) as MapId[]).map((id) => ({ id, name: MAPS[id].name, color: MAPS[id].color, on: id === map, count: perMap.get(id) ?? 0, here: id === here, pick: () => setPicked(id) }))} />
           </div>
           <aside className="side">
-            <GroupTotals catches={sel ? catches.filter((c) => c.pid === sel) : catches} members={members} start={s.sessionStart} now={now} label={`${sel ? `${members[sel]?.name} this session` : "Whole group this session"}${included.length ? ` + ${included.length} past` : ""}`} />
             <Crew s={s} catches={catches} now={now} selected={sel} onSelect={setSelected} />
             <Sessions s={s} current={current} now={now} />
           </aside>

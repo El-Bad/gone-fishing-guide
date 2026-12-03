@@ -64,6 +64,9 @@ function FeedRow({ c, m, now, onPick }: { c: Catch; m?: Member; now: number; onP
   return (
     <button className={`fi t-${tierKey(c.fish)}${fresh ? " fresh" : ""}`} style={{ ["--pc" as string]: m?.color ?? "#888" }} onClick={() => onPick(c)}
       title={`${c.fish} · ${tierLabel(c.fish)} · ${lb(c.weight)}${sz ? ` (${sz.vsAvg.toFixed(1)}× average, ${Math.round(sz.vsRecord * 100)}% of record)` : ""}${g != null ? ` · ≈${fmt(g, 1)} gold` : ""} · ${new Date(c.at).toLocaleTimeString()}`}>
+      {m?.avatar
+        ? <img className="fava" src={m.avatar} alt="" referrerPolicy="no-referrer" loading="lazy" />
+        : <span className="fava">{(m?.name ?? "?").charAt(0).toUpperCase()}</span>}
       <span className="fl1">
         <b className="fname">{c.fish}</b>
         {sz && <span className={`sz ${sz.k}`}>{sz.label}</span>}

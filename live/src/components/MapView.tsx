@@ -4,7 +4,7 @@ import type { Catch, Member } from "../session";
 import { ago, lb } from "../util";
 
 interface Tab { id: MapId; name: string; color: string; on: boolean; count?: number; here?: boolean; pick: () => void }
-interface Props { map: MapId; catches: Catch[]; members: Record<string, Member>; now: number; focusId?: number | null; selected?: string | null; tabs?: Tab[]; overlay?: ReactNode; insetLeft?: number }
+interface Props { map: MapId; catches: Catch[]; members: Record<string, Member>; now: number; focusId?: number | null; selected?: string | null; tabs?: Tab[]; overlay?: ReactNode; insetLeft?: number; stats?: ReactNode }
 
 const MAXS = 8;
 // same marker set and colours as the field guide's map
@@ -41,7 +41,7 @@ const DEFAULT_VIS: Vis = { structure: true, custom: true, vehicle: true, bait: t
 const loadVis = (): Vis => { try { return { ...DEFAULT_VIS, ...JSON.parse(localStorage.getItem(VIS_KEY) || "{}") }; } catch { return { ...DEFAULT_VIS }; } };
 const START_ZOOM = 1.6; // one '+' step in from 'whole map'
 
-export function MapView({ map, catches, members, now, focusId, selected, tabs = [], overlay, insetLeft = 0 }: Props) {
+export function MapView({ map, catches, members, now, focusId, selected, tabs = [], overlay, insetLeft = 0, stats }: Props) {
   const inset = useRef(insetLeft);
   inset.current = insetLeft;
   const viewRef = useRef<HTMLDivElement>(null);
@@ -123,13 +123,13 @@ export function MapView({ map, catches, members, now, focusId, selected, tabs = 
     const touch = (e: Event) => { if (!inOverlay(e)) touched.current = true; };
     v.addEventListener("wheel", touch, { passive: true }); v.addEventListener("pointerdown", touch); v.addEventListener("dblclick", touch);
     ro.observe(v);
-    const inOverlay = (e: Event) => !!(e.target as HTMLElement).closest(".mapoverlay");
+    const inOverlay = (e: Event) => !!(e.target as HTMLElement).closest(".mapoverlay,.mapopts");
     const onWheel = (e: WheelEvent) => { if (inOverlay(e)) return; e.preventDefault(); const r = v.getBoundingClientRect(); const d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY; zoomAt(t.current.s * Math.exp(-d * 0.0018), e.clientX - r.left, e.clientY - r.top); };
     v.addEventListener("wheel", onWheel, { passive: false });
     const ptrs = new Map<number, { x: number; y: number }>();
     let last = { x: 0, y: 0 }, pinch: { d: number; s: number } | null = null;
     const down = (e: PointerEvent) => {
-      if ((e.target as HTMLElement).closest(".mapctl,.mapoverlay")) return;
+      if ((e.target as HTMLElement).closest(".mapctl,.mapoverlay,.mapopts")) return;
       ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); v.setPointerCapture(e.pointerId); last = { x: e.clientX, y: e.clientY }; v.classList.add("dragging");
       if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: t.current.s }; }
     };
@@ -140,7 +140,7 @@ export function MapView({ map, catches, members, now, focusId, selected, tabs = 
       t.current.tx += e.clientX - last.x; t.current.ty += e.clientY - last.y; last = { x: e.clientX, y: e.clientY }; apply();
     };
     const up = (e: PointerEvent) => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; if (!ptrs.size) v.classList.remove("dragging"); else last = [...ptrs.values()][0]; };
-    const dbl = (e: MouseEvent) => { if ((e.target as HTMLElement).closest(".mapctl,.mapoverlay")) return; const r = v.getBoundingClientRect(); zoomAt(t.current.s * (e.shiftKey ? 0.5 : 2), e.clientX - r.left, e.clientY - r.top); };
+    const dbl = (e: MouseEvent) => { if ((e.target as HTMLElement).closest(".mapctl,.mapoverlay,.mapopts")) return; const r = v.getBoundingClientRect(); zoomAt(t.current.s * (e.shiftKey ? 0.5 : 2), e.clientX - r.left, e.clientY - r.top); };
     v.addEventListener("pointerdown", down); v.addEventListener("pointermove", move); v.addEventListener("pointerup", up); v.addEventListener("pointercancel", up); v.addEventListener("dblclick", dbl);
     return () => { ro.disconnect(); v.removeEventListener("wheel", touch); v.removeEventListener("pointerdown", touch); v.removeEventListener("dblclick", touch); v.removeEventListener("wheel", onWheel); v.removeEventListener("pointerdown", down); v.removeEventListener("pointermove", move); v.removeEventListener("pointerup", up); v.removeEventListener("pointercancel", up); v.removeEventListener("dblclick", dbl); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -163,8 +163,34 @@ export function MapView({ map, catches, members, now, focusId, selected, tabs = 
     <div className="mapbox">
       <div className="mapbar">
         {tabs.length ? <div className="maptabs" role="tablist" aria-label="Map">{tabs.map((t) => <button key={t.id} role="tab" aria-selected={t.on} aria-pressed={t.on} style={{ ["--mc" as string]: t.color }} onClick={t.pick} title={`${t.name}${t.here ? " (where you are)" : ""}${t.count ? `: ${t.count} catches this session` : ""}`}>{t.here && <i className="here" />}{t.name}{t.count ? <small>{t.count}</small> : null}</button>)}</div> : <h2>{MAPS[map].name}</h2>}
-        <span className="grow" />
-        <div className="mapopts">
+        {stats}
+      </div>
+      <div className="mapview" ref={viewRef}>
+        <div className="mapinner" ref={innerRef}>
+          <img className="bg" src={`/maps/${map}.webp`} alt={`Top-down map of the ${MAPS[map].name}`} draggable={false} />
+          <img className="depth" src={`/maps/${map}-depth.webp`} alt="" draggable={false} style={{ opacity: vis.heat ? 0.6 : 0 }} />
+          {markers.map((m, i) => {
+            const hl = bait != null && m.c === "bait" && baitKey(m.l) === bait;
+            if ((!vis[m.c] || (m.c === "bait" && hiddenBait.has(baitKey(m.l)))) && !hl) return null;
+            return (
+              <span key={i}>
+                <button className={`mk ${m.c}${hl ? " hl" : ""}`} style={{ left: `${m.x}%`, top: `${m.y}%`, ["--c" as string]: MK[m.c]?.[1] ?? "#fff" }}
+                  title={m.l} aria-label={m.l} />
+                {vis.labels && LABELLED.has(m.c) && <span className={`mlabel ${m.c}`} style={{ left: `${m.x}%`, top: `${m.y}%` }}>{labelText(m)}</span>}
+              </span>
+            );
+          })}
+          {dots.slice().reverse().sort((a, b) => Number(a.c.pid === selected) - Number(b.c.pid === selected)).map(({ c, p }) => {
+            const size = 10 + 14 * Math.sqrt(c.weight / maxW);
+            const fresh = c.fresh && now - c.fresh < 60_000;
+            return (
+              <button key={c.id} className={`cdot${fresh ? " fresh" : ""}${c.id === focusId ? " focus" : ""}${selected && c.pid !== selected ? " dim" : ""}`} title={describe(c)} aria-label={describe(c)}
+                style={{ left: `${p.x}%`, top: `${p.y}%`, width: size, height: size, background: members[c.pid]?.color ?? "#fff" }} />
+            );
+          })}
+        </div>
+        {overlay && <div className="mapoverlay">{overlay}</div>}
+        <div className="mapopts" style={{ left: insetLeft + 10 }}>
           {cats.map((k) => k !== "bait" || !baits.length
             ? <button key={k} className="tg" style={{ ["--c" as string]: MK[k][1] }} aria-pressed={vis[k]} onClick={() => toggle(k)}><i />{MK[k][0]}</button>
             : (
@@ -196,32 +222,6 @@ export function MapView({ map, catches, members, now, focusId, selected, tabs = 
           <button className="tg" style={{ ["--c" as string]: "#facc15" }} aria-pressed={vis.heat} onClick={() => toggle("heat")}>Depth chart</button>
           <button className="tg" aria-pressed={vis.labels} onClick={() => toggle("labels")}>Labels</button>
         </div>
-      </div>
-      <div className="mapview" ref={viewRef}>
-        <div className="mapinner" ref={innerRef}>
-          <img className="bg" src={`/maps/${map}.webp`} alt={`Top-down map of the ${MAPS[map].name}`} draggable={false} />
-          <img className="depth" src={`/maps/${map}-depth.webp`} alt="" draggable={false} style={{ opacity: vis.heat ? 0.6 : 0 }} />
-          {markers.map((m, i) => {
-            const hl = bait != null && m.c === "bait" && baitKey(m.l) === bait;
-            if ((!vis[m.c] || (m.c === "bait" && hiddenBait.has(baitKey(m.l)))) && !hl) return null;
-            return (
-              <span key={i}>
-                <button className={`mk ${m.c}${hl ? " hl" : ""}`} style={{ left: `${m.x}%`, top: `${m.y}%`, ["--c" as string]: MK[m.c]?.[1] ?? "#fff" }}
-                  title={m.l} aria-label={m.l} />
-                {vis.labels && LABELLED.has(m.c) && <span className={`mlabel ${m.c}`} style={{ left: `${m.x}%`, top: `${m.y}%` }}>{labelText(m)}</span>}
-              </span>
-            );
-          })}
-          {dots.slice().reverse().sort((a, b) => Number(a.c.pid === selected) - Number(b.c.pid === selected)).map(({ c, p }) => {
-            const size = 10 + 14 * Math.sqrt(c.weight / maxW);
-            const fresh = c.fresh && now - c.fresh < 60_000;
-            return (
-              <button key={c.id} className={`cdot${fresh ? " fresh" : ""}${c.id === focusId ? " focus" : ""}${selected && c.pid !== selected ? " dim" : ""}`} title={describe(c)} aria-label={describe(c)}
-                style={{ left: `${p.x}%`, top: `${p.y}%`, width: size, height: size, background: members[c.pid]?.color ?? "#fff" }} />
-            );
-          })}
-        </div>
-        {overlay && <div className="mapoverlay">{overlay}</div>}
         <div className="mapctl">
           <button title="Zoom in" onClick={() => { touched.current = true; const v = viewRef.current!; zoomAt(t.current.s * 1.6, v.clientWidth / 2, v.clientHeight / 2); }}>+</button>
           <button title="Zoom out" onClick={() => { touched.current = true; const v = viewRef.current!; zoomAt(t.current.s / 1.6, v.clientWidth / 2, v.clientHeight / 2); }}>−</button>

@@ -1,29 +1,36 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { FISH, tierLabel } from "../gameData";
 import type { Catch, Member } from "../session";
 import { duration, fmt, lb } from "../util";
 import { sumGold } from "../value";
 
+/** session stats on one line (shown in the map's tab row; scrolls sideways when it doesn't fit) */
 export function GroupTotals({ catches, members, start, now, label }: { catches: Catch[]; members: Record<string, Member>; start: number; now: number; label?: string }) {
   const t = useMemo(() => {
-    const species = new Set(catches.map((c) => c.fish));
-    const big = catches.filter((c) => FISH[c.fish]?.tier === "l");
     const best = catches.reduce<Catch | null>((a, c) => (!a || c.weight > a.weight ? c : a), null);
-    const value = catches.reduce((a, c) => a + (FISH[c.fish]?.value ?? 0), 0);
-    const hours = Math.max((now - start) / 3_600_000, 1 / 60);
-    return { gold: sumGold(catches), n: catches.length, w: catches.reduce((a, c) => a + c.weight, 0), species: species.size, big, best, value, perHour: catches.length / hours };
-  }, [catches, start, now]);
+    return { gold: sumGold(catches), n: catches.length, w: catches.reduce((a, c) => a + c.weight, 0), species: new Set(catches.map((c) => c.fish)).size, best };
+  }, [catches]);
+  // right-aligned: when it doesn't fit, keep the right end (session time) in view unless you've scrolled it yourself
+  const ref = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  useLayoutEffect(() => { const el = ref.current; if (el && pinned.current) el.scrollLeft = el.scrollWidth; });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => { if (pinned.current) el.scrollLeft = el.scrollWidth; });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   return (
-    <div className="tiles">
-      <div className="tiles-h eyebrow">{label ?? "Whole group this session"}</div>
-      <div className="tile"><b>{t.n}</b><span>fish caught</span></div>
-      <div className="tile"><b>{fmt(t.w)}</b><span>lb in total</span></div>
-      <div className="tile" title="Trader gold before cooking, totem buffs and gambles, from the game's price curves"><b className="gold">≈{fmt(t.gold, 0)}</b><span>gold value</span></div>
-      <div className="tile"><b>{t.species}</b><span>species</span></div>
-      <div className="tile"><b>{fmt(t.perHour, 0)}</b><span>fish / hour</span></div>
-      <div className="tile"><b>{t.best ? t.best.fish : "—"}</b><span>biggest · {t.best ? `${lb(t.best.weight)} by ${members[t.best.pid]?.name ?? "?"}` : "—"}</span></div>
-      <div className="tile"><b className={t.big.length ? "gold" : ""}>{t.big.length}</b><span>legendary+</span></div>
-      <div className="tile"><b>{duration(now - start)}</b><span>session length</span></div>
+    <div className="sstrip" title={label} ref={ref} onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollLeft + el.clientWidth >= el.scrollWidth - 4; }}>
+      <span className="ss" title={t.best ? `${t.best.fish} · ${lb(t.best.weight)} by ${members[t.best.pid]?.name ?? "?"}` : undefined}>
+        <b>{t.best ? `${t.best.fish} ${lb(t.best.weight)}` : "—"}</b><small>biggest{t.best ? ` · ${members[t.best.pid]?.name ?? "?"}` : ""}</small>
+      </span>
+      <span className="ss" title="Trader gold before cooking, totem buffs and gambles, from the game's price curves"><b className="gold">≈{fmt(t.gold, 0)}</b><small>gold</small></span>
+      <span className="ss"><b>{t.n}</b><small>fish</small></span>
+      <span className="ss"><b>{fmt(t.w, 0)}</b><small>lb</small></span>
+      <span className="ss"><b>{t.species}</b><small>species</small></span>
+      <span className="ss sess"><b>{duration(now - start)}</b><small>session</small></span>
     </div>
   );
 }
