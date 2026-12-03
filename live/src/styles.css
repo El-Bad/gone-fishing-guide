@@ -161,7 +161,7 @@ td .tier{margin-left:0}
 /* ---- full-screen layout: map left, players right ---- */
 .screen{height:100vh;display:flex;flex-direction:column}
 .screen .top{position:static}
-.stage{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(330px,25vw,450px);gap:10px;padding:10px}
+.stage{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(330px,37vw,575px);gap:10px;padding:10px}
 .mapcol{min-height:0;display:flex}
 .mapcol .mapbox{flex:1;display:flex;flex-direction:column;min-height:0}
 .mapcol .mapview{flex:1;height:auto;min-height:300px}
