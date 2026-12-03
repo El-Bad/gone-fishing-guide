@@ -2,8 +2,11 @@
 // Cloudflare Worker: serves the built app + field guide (static assets) and relays gonefishing.gg's public API
 // under /gf-api/ (the API has no CORS headers, so browsers can't call it from another site).
 // Read-only allow-list, edge-cached so many users don't multiply the load on gonefishing.gg.
+// Also /lobby: shared lobbies, so everyone in a game sees the same crew and session (D1, see lobby.ts).
 
-interface Env { ASSETS: Fetcher }
+import { handleLobby } from "./lobby";
+
+interface Env { ASSETS: Fetcher; DB: D1Database }
 
 const UPSTREAM = "https://gonefishing.gg/api/";
 const UA = "GONE Fishing session tracker (+https://github.com/El-Bad/gone-fishing-guide)";
@@ -20,6 +23,7 @@ function ttl(path: string): number {
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
+    if (url.pathname === "/lobby") return handleLobby(req, env.DB, ctx); // shared lobbies (worker/lobby.ts)
     if (!url.pathname.startsWith("/gf-api/")) return env.ASSETS.fetch(req);
     if (req.method !== "GET") return new Response("GET only", { status: 405 });
 

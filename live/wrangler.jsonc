@@ -10,7 +10,12 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/gf-api/*"]
+    "run_worker_first": ["/gf-api/*", "/lobby"]
   },
+  // shared lobbies (worker/lobby.ts creates its tables on first use).
+  // Local dev (npm run dev) uses a local copy; this id is the production database.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "gone-fishing", "database_id": "0dc21d34-42e7-488c-b20e-12fcc05cc179" }
+  ],
   "observability": { "enabled": true }
 }

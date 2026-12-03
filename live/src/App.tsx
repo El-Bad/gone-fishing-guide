@@ -33,16 +33,18 @@ export function App() {
   }, [included, s.members]);
 
   // maps visited this session, current map first
-  const maps = useMemo(() => {
+  // catches per map this session; every map can be picked (handy when not playing), default = where you are
+  const perMap = useMemo(() => {
     const seen = new Map<MapId, number>();
     catches.forEach((c) => { const id = mapId(c.map); if (id) seen.set(id, (seen.get(id) ?? 0) + 1); });
-    const cur = mapId(s.myMap);
-    const ids = [...seen.keys()];
-    if (cur && !ids.includes(cur)) ids.unshift(cur);
-    return ids.sort((a, b) => (a === cur ? -1 : b === cur ? 1 : (seen.get(b) ?? 0) - (seen.get(a) ?? 0)));
-  }, [catches, s.myMap]);
+    return seen;
+  }, [catches]);
+  const here = mapId(s.myMap);
+  const busiest = [...perMap.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
   const [picked, setPicked] = useState<MapId | null>(null);
-  const map: MapId = picked && maps.includes(picked) ? picked : maps[0] ?? "lake";
+  // when you move to another map in game, follow it (a tab you picked only holds until then)
+  useEffect(() => { if (here) setPicked(null); }, [here]);
+  const map: MapId = picked ?? here ?? busiest ?? "lake";
   const [focus, setFocus] = useState<number | null>(null);
   const [feedOpen, setFeedOpen] = useState(() => localStorage.getItem("gfl-feed") !== "0");
   const toggleFeed = () => setFeedOpen((o) => { localStorage.setItem("gfl-feed", o ? "0" : "1"); return !o; });
@@ -86,7 +88,7 @@ export function App() {
             <MapView key={map} map={map} catches={catches.filter((c) => mapId(c.map) === map)} members={members} now={now} focusId={focus} selected={sel}
               insetLeft={feedOpen ? 320 : 0}
               overlay={<Feed catches={catches} members={members} now={now} selected={sel} onPick={pick} open={feedOpen} onToggle={toggleFeed} />}
-              tabs={maps.length > 1 ? maps.map((id) => ({ id, name: MAPS[id].name, color: MAPS[id].color, on: id === map, pick: () => setPicked(id) })) : []} />
+              tabs={(Object.keys(MAPS) as MapId[]).map((id) => ({ id, name: MAPS[id].name, color: MAPS[id].color, on: id === map, count: perMap.get(id) ?? 0, here: id === here, pick: () => setPicked(id) }))} />
           </div>
           <aside className="side">
             <GroupTotals catches={sel ? catches.filter((c) => c.pid === sel) : catches} members={members} start={s.sessionStart} now={now} label={`${sel ? `${members[sel]?.name} this session` : "Whole group this session"}${included.length ? ` + ${included.length} past` : ""}`} />

@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { api, cacheReady, type ApiLogCatch, type ApiPlayer, type CatchDetail, type StreamCatch } from "./api";
 import { evidence, sessionStartFrom, verdict, type Evidence, type Pt, type Verdict } from "./detect";
 import { kvGet, kvSet } from "./store";
+import { getLobby, publishLobby, type Extra, type SharedLobby } from "./lobby";
 
 export interface Catch {
   id: number; pid: string; fish: string; weight: number; map: string; day: number; bait: string | null; score: number | null; at: number;
@@ -9,7 +10,7 @@ export interface Catch {
   x?: number; y?: number; depth?: number; mult?: number; line?: number; rod?: number; sinker?: number; fresh?: number;
 }
 export interface Member {
-  pid: string; name: string; color: string; status: "me" | "crew" | "ignored"; auto?: boolean;
+  pid: string; name: string; color: string; status: "me" | "crew" | "ignored"; auto?: boolean; shared?: boolean; // shared: added from the shared lobby
   avatar?: string; inGame?: boolean; lastActive?: string; upgrades?: { line: number; rod: number; sinker: number }; player?: ApiPlayer;
 }
 export interface Candidate { pid: string; name: string; ev: Evidence; verdict: Verdict; verified: boolean; lastSeen: number }
@@ -24,6 +25,8 @@ export interface State {
   catches: Catch[]; members: Record<string, Member>; candidates: Record<string, Candidate>;
   status: "loading" | "live" | "reconnecting" | "error"; error?: string; restoredAt?: number; ratePerMin: number; myMap: string | null; myDay: number | null;
   scan: Scan;
+  /** the shared lobby this session is part of (worker/lobby.ts) */
+  lobby: { id: string; members: number; syncedAt: number } | null;
   sessions: SessionRecord[]; compareId: string | null; includeIds: string[];
 }
 
@@ -50,7 +53,7 @@ class SessionStore {
   private verifying = new Set<string>();
   private checked = new Set<string>(); // players whose history we already pulled
   private posTimers = new Map<string, number>();
-  private streamTimes: number[] = [];
+  private rateAts = new Map<number, number>(); // catch id -> catch time, for the game-wide catches/min
   private maxId = 0;            // newest global catch id seen
   private scanGen = 0;          // cancels an older scan when a new one starts
   private scanHi = 0;           // newest catch id already covered by a history scan…
@@ -61,6 +64,12 @@ class SessionStore {
   private started = false;
   private syncInterval = 0;
   private adopted = false;
+  // shared lobby
+  private lobbyExtras = new Map<number, Extra>(); // catch id -> position etc. published by any member
+  private publishedExtras = new Set<number>();    // ids we've already sent
+  private lastPublish = 0;
+  private publishT = 0;
+  private joining = false;                         // adding members from the lobby: don't publish each one
 
   constructor(prev?: SessionStore) {
     let saved = (() => { try { return JSON.parse(localStorage.getItem(LS_KEY) || "null"); } catch { return null; } })();
@@ -76,7 +85,7 @@ class SessionStore {
       meId, sessionStart: saved?.sessionMode === "manual" ? saved.sessionStart : 0, sessionMode: saved?.sessionMode ?? "auto",
       autoAdd: saved?.autoAdd ?? true, catches: [], members, candidates, status: "loading", ratePerMin: 0, myMap: null, myDay: null,
       scan: { running: false, done: 0, total: 0, sameSpot: 0, checked: 0 },
-      sessions: [], compareId: null, includeIds: [],
+      sessions: [], compareId: null, includeIds: [], lobby: null,
     };
     if (prev) this.adopt(prev);
   }
@@ -85,7 +94,8 @@ class SessionStore {
   private adopt(prev: SessionStore) {
     this.state = { ...prev.state, scan: { ...prev.state.scan, running: false } };
     this.mine = prev.mine; this.others = prev.others; this.checked = prev.checked; this.ruledOut = prev.ruledOut;
-    this.maxId = prev.maxId; this.scanHi = prev.scanHi; this.scanFor = prev.scanFor; this.streamTimes = prev.streamTimes;
+    this.maxId = prev.maxId; this.scanHi = prev.scanHi; this.scanFor = prev.scanFor; this.rateAts = prev.rateAts;
+    this.lobbyExtras = prev.lobbyExtras; this.publishedExtras = prev.publishedExtras; this.lastPublish = prev.lastPublish;
     this.adopted = prev.started;
     this.resumeScan = prev.state.scan.running;
   }
@@ -94,6 +104,7 @@ class SessionStore {
   dispose() {
     this.es?.close(); this.es = null;
     clearInterval(this.syncInterval);
+    clearTimeout(this.publishT);
     for (const t of this.posTimers.values()) clearTimeout(t);
     this.scanGen++;
     clearTimeout(this.saveT); this.saveT = 0;
@@ -109,7 +120,7 @@ class SessionStore {
     const s = this.state;
     localStorage.setItem(LS_KEY, JSON.stringify({
       meId: s.meId, sessionStart: s.sessionStart, sessionMode: s.sessionMode, autoAdd: s.autoAdd,
-      members: Object.values(s.members).filter((m) => m.status !== "me").map(({ pid, name, color, status, auto }) => ({ pid, name, color, status, auto })),
+      members: Object.values(s.members).filter((m) => m.status !== "me").map(({ pid, name, color, status, auto, shared }) => ({ pid, name, color, status, auto, shared })),
       candidates: Object.values(s.candidates).filter((c) => c.verdict !== "no").map(({ pid, name }) => ({ pid, name })),
     }));
   }
@@ -154,6 +165,76 @@ class SessionStore {
     this.updateMyState();
   }
 
+  // ---- shared lobby: join on start, publish what we know, pick up members others found
+  /** fold a lobby from the server into this session: its members become crew, its start becomes ours */
+  private applyLobby(l: SharedLobby | null) {
+    if (!l || !l.members.some((m) => m.pid === this.state.meId)) return;
+    for (const [id, e] of Object.entries(l.extras ?? {})) this.lobbyExtras.set(Number(id), e);
+    if (l.extras) this.applyExtras();
+    this.joining = true;
+    for (const m of l.members) {
+      if (m.pid === this.state.meId) continue;
+      const cur = this.state.members[m.pid];
+      if (cur?.status === "ignored") continue; // you said they're not in your game
+      if (!cur) this.addCrew(m.pid, m.name, true, true);
+      if (m.avatar && !this.state.members[m.pid]?.avatar) this.patchMember(m.pid, { avatar: m.avatar });
+    }
+    this.joining = false;
+    // join mid-session: show the lobby's whole session, not just since your first catch
+    if (this.state.sessionMode === "auto" && l.start < this.state.sessionStart) {
+      this.set({ sessionStart: l.start });
+      for (const pid of this.crewIds()) this.backfill(pid);
+    }
+    this.set({ lobby: { id: l.id, members: l.members.length, syncedAt: Date.now() } });
+  }
+  private applyExtras() {
+    let changed = false;
+    const catches = this.state.catches.map((c) => {
+      const e = c.x == null || c.depth == null || c.mult == null ? this.lobbyExtras.get(c.id) : undefined;
+      if (!e) return c;
+      changed = true;
+      return { ...c, x: c.x ?? e[0], y: c.y ?? e[1], depth: c.depth ?? e[2] ?? undefined, mult: c.mult ?? e[3] ?? undefined };
+    });
+    if (changed) this.set({ catches });
+  }
+  /** tell the server who's playing (at most once a minute, or right away when the crew changes) */
+  private schedulePublish(now = false) {
+    if (!this.started || this.joining) return;
+    clearTimeout(this.publishT);
+    const wait = now ? 0 : Math.max(0, this.lastPublish + 60_000 - Date.now());
+    this.publishT = window.setTimeout(() => void this.publish(), wait);
+  }
+  private async publish() {
+    const s = this.state;
+    const crew = Object.values(s.members).filter((m) => m.status !== "ignored");
+    if (crew.length < 2 || !s.meId) return; // a solo session isn't a lobby
+    this.lastPublish = Date.now();
+    const extras: Record<string, Extra> = {};
+    let n = 0;
+    for (const c of s.catches) {
+      if (n >= 500) break;
+      if (c.at < s.sessionStart || c.sid || c.x == null || c.y == null || this.publishedExtras.has(c.id)) continue;
+      extras[c.id] = [c.x, c.y, c.depth ?? null, c.mult ?? null];
+      n++;
+    }
+    const l = await publishLobby({
+      player: s.meId, start: s.sessionStart, map: s.myMap, day: s.myDay,
+      members: crew.map((m) => ({ pid: m.pid, name: m.name, ...(m.avatar ? { avatar: m.avatar } : {}) })),
+      removed: Object.values(s.members).filter((m) => m.status === "ignored").map((m) => m.pid),
+      extras,
+    });
+    if (!l) return;
+    Object.keys(extras).forEach((id) => this.publishedExtras.add(Number(id)));
+    this.applyLobby(l);
+    if (n >= 500) this.schedulePublish(); // more to send
+  }
+  /** periodic: publish if we're a crew, otherwise check whether someone put us in a lobby */
+  private async syncLobby() {
+    const crew = Object.values(this.state.members).filter((m) => m.status !== "ignored").length;
+    if (crew >= 2) await this.publish();
+    else this.applyLobby(await getLobby(this.state.meId, true));
+  }
+
   private crewIds = () => Object.values(this.state.members).filter((m) => m.status !== "ignored").map((m) => m.pid);
   private isCrew = (pid: string) => { const m = this.state.members[pid]; return !!m && m.status !== "ignored"; };
 
@@ -166,6 +247,7 @@ class SessionStore {
       this.connect();
       this.syncInterval = window.setInterval(() => this.sync(), 90_000);
       if (this.resumeScan) this.scanHistory();
+      this.schedulePublish();
       return;
     }
     this.load().catch((e) => this.set({ status: "error", error: String(e?.message ?? e) }));
@@ -188,6 +270,8 @@ class SessionStore {
       await this.archive(this.restoredStart, this.state.sessionStart);
     }
     this.updateMyState();
+    // shared lobby: anyone in your game who already uses the app knows your crew and session
+    this.applyLobby(await getLobby(meId));
     // session catches for me + saved crew
     await Promise.all(this.crewIds().map((pid) => this.backfill(pid)));
     this.applyRecent(meId, me.recentCatches);
@@ -199,6 +283,7 @@ class SessionStore {
     this.fillDetails();
     this.scanHistory();
     this.persist();
+    this.schedulePublish(true);
   }
   private connect() {
     this.es?.close();
@@ -213,6 +298,7 @@ class SessionStore {
   }
   /** periodic catch-up: anything the stream missed, plus fresh positions and in-game status */
   private async sync() {
+    void this.syncLobby();
     for (const pid of this.crewIds()) {
       try {
         const page = await api.catchesPage(pid, 1);
@@ -225,9 +311,24 @@ class SessionStore {
   }
 
   // ---- catches
+  /**
+   * Game-wide catches per minute from the catches' own timestamps (not arrival time), so it is right from the
+   * first second: the ~40 recent catches loaded at start already cover most of a minute. With less than a
+   * minute of history, scale up from the span we have.
+   */
+  private trackRate(id: number, at: number) {
+    if (!(at > 0)) return;
+    this.rateAts.set(id, at);
+    let newest = 0;
+    for (const t of this.rateAts.values()) if (t > newest) newest = t;
+    for (const [k, t] of this.rateAts) if (newest - t > 90_000) this.rateAts.delete(k);
+    const times = [...this.rateAts.values()].filter((t) => newest - t <= 60_000);
+    const span = newest - Math.min(...times);
+    const rate = span >= 55_000 ? times.length : span >= 15_000 ? Math.round(((times.length - 1) * 60_000) / span) : this.state.ratePerMin;
+    if (rate !== this.state.ratePerMin) this.set({ ratePerMin: rate });
+  }
   private onCatch(raw: StreamCatch, live: boolean) {
     const now = Date.now();
-    if (live) { this.streamTimes.push(now); while (this.streamTimes.length && now - this.streamTimes[0] > 60_000) this.streamTimes.shift(); }
     const c = fromStream(raw);
     if (c.id > this.maxId) this.maxId = c.id;
     if (c.pid === this.state.meId) {
@@ -246,7 +347,7 @@ class SessionStore {
     } else if (this.state.members[c.pid]?.status !== "ignored") {
       this.track(c.pid, raw.playername, c);
     }
-    if (live) this.set({ ratePerMin: this.streamTimes.length });
+    this.trackRate(c.id, c.at);
   }
   private addCatches(list: Catch[]) {
     if (!list.length) return;
@@ -257,7 +358,7 @@ class SessionStore {
       if (!old) { byId.set(c.id, c); changed = true; }
       else if (c.line != null && old.line == null) { byId.set(c.id, { ...old, line: c.line, rod: c.rod, sinker: c.sinker }); changed = true; }
     }
-    if (changed) this.set({ catches: [...byId.values()].sort((a, b) => b.at - a.at) });
+    if (changed) { this.set({ catches: [...byId.values()].sort((a, b) => b.at - a.at) }); if (this.lobbyExtras.size) this.applyExtras(); }
   }
   private async backfill(pid: string, full = false) {
     try {
@@ -302,7 +403,8 @@ class SessionStore {
 
   /** positions + depth for session catches (one cached lookup per catch; only the last 10 per player come for free) */
   private async fillDetails(ids?: number[]) {
-    const want = ids ?? this.state.catches.filter((c) => c.x == null || c.depth == null || c.mult == null).map((c) => c.id);
+    const known = (id: number) => { const e = this.lobbyExtras.get(id); return !!e && e[2] != null && e[3] != null; };
+    const want = (ids ?? this.state.catches.filter((c) => c.x == null || c.depth == null || c.mult == null).map((c) => c.id)).filter((id) => !known(id));
     await Promise.all(want.map(async (id) => {
       const d = await api.catchDetail(id, true); // crew catches jump the queue ahead of the history scan
       if (d) this.patchCatch(d);
@@ -316,6 +418,7 @@ class SessionStore {
     const catches = this.state.catches.slice();
     catches[i] = { ...c, x: d.x ?? c.x, y: d.y ?? c.y, depth: d.depth ?? undefined, mult: d.mult, line: c.line ?? d.line, rod: c.rod ?? d.rod, sinker: c.sinker ?? d.sinker };
     this.set({ catches });
+    this.schedulePublish();
   }
 
   /**
@@ -418,7 +521,7 @@ class SessionStore {
     if (!m) return;
     this.set({ members: { ...this.state.members, [pid]: { ...m, ...patch } } });
   }
-  addCrew(pid: string, name: string, auto = false) {
+  addCrew(pid: string, name: string, auto = false, shared = false) {
     pid = String(pid);
     const existing = this.state.members[pid];
     if (existing?.status === "crew" || existing?.status === "me") return;
@@ -426,10 +529,11 @@ class SessionStore {
     const color = existing?.color ?? COLORS.find((c) => !used.has(c)) ?? COLORS[Object.keys(this.state.members).length % COLORS.length];
     const { [pid]: _gone, ...candidates } = this.state.candidates;
     void _gone;
-    this.set({ members: { ...this.state.members, [pid]: { pid, name, color, status: "crew", auto } }, candidates });
+    this.set({ members: { ...this.state.members, [pid]: { pid, name, color, status: "crew", auto, ...(shared ? { shared } : {}) } }, candidates });
     this.others.delete(pid);
     this.persist();
     this.backfill(pid);
+    this.schedulePublish(true);
   }
   ignore(pid: string) {
     const m = this.state.members[pid];
@@ -441,6 +545,7 @@ class SessionStore {
       candidates, catches: this.state.catches.filter((c) => c.pid !== pid),
     });
     this.persist();
+    this.schedulePublish(true); // tell the shared lobby too
   }
   unignore(pid: string) {
     const { [pid]: _gone, ...members } = this.state.members;

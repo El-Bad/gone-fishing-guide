@@ -60,7 +60,10 @@ nav.tabs a[aria-current="page"]{background:var(--accent-soft);color:var(--ink)}
 .results a .k{font-family:var(--font-mono);font-size:10px;text-transform:uppercase;color:var(--accent);margin-right:6px}
 .sync{font-family:var(--font-mono);font-size:11px;color:var(--muted);display:flex;align-items:center;gap:6px}
 .sync i{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block}
-@media (max-width:1560px){.sync span{display:none}}
+@media (max-width:1800px){.sync{display:none}}
+.top-in{max-width:1560px}
+@media (max-width:1520px){nav.tabs a{padding:6px 7px;font-size:13.5px}.brand span{display:none}}
+@media (max-width:1700px){.search{flex-basis:160px;max-width:240px}}
 .themebtn{font:600 12px var(--font-display);border:1px solid var(--line);background:transparent;color:var(--muted);padding:4px 8px;border-radius:var(--radius);cursor:pointer}
 
 main{max-width:1400px;margin:0 auto;padding:12px 14px}
@@ -244,6 +247,7 @@ table.log td{vertical-align:top;font-size:14px}
 .mk.off{display:none}
 .mlabel{position:absolute;transform:translate(10px,-50%);font:600 11px var(--font-display);color:#fff;text-shadow:0 0 3px #000,0 0 3px #000,0 0 2px #000;pointer-events:none;white-space:nowrap}
 .mapinner.nolabels .mlabel,.mlabel.off{display:none}
+.mlabel.bait{font-size:10.5px;color:#bbf7d0}
 .mapinfo{margin-top:6px;font-size:14px;min-height:22px}
 .mapinfo b{font-family:var(--font-display)}
 .dlegend{display:flex;flex-wrap:wrap;gap:4px 12px;font:500 11.5px var(--font-mono);color:var(--muted);margin-top:6px;align-items:center}
@@ -319,6 +323,18 @@ h3.eyebrow{font-weight:500;margin:4px 0}
 .toast{position:fixed;right:16px;bottom:16px;z-index:70;background:var(--panel);border:1px solid var(--ok);border-left:4px solid var(--ok);border-radius:var(--radius);padding:10px 14px;box-shadow:0 10px 30px rgba(0,0,0,.35);font-size:14px;max-width:min(420px,calc(100vw - 32px));transform:translateY(140%);transition:transform .25s;cursor:pointer}
 .toast.on{transform:none}
 
+/* link back to the session tracker + "you're playing" nudge */
+.tracker-tab{color:var(--accent)!important;border:1px solid color-mix(in srgb,var(--accent) 45%,transparent)}
+.tracker-tab:hover{background:var(--accent-soft)}
+.nudge{position:fixed;right:16px;bottom:16px;z-index:75;display:flex;gap:12px;align-items:center;max-width:min(440px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--accent);border-left:4px solid var(--accent);border-radius:var(--radius);padding:10px 12px 10px 14px;box-shadow:0 10px 30px rgba(0,0,0,.35);transform:translateY(160%);transition:transform .3s}
+.nudge.on{transform:none}
+.nudge b{font-family:var(--font-display);display:block}
+.nudge span{font-size:13px;color:var(--muted)}
+.nudge a.btn{white-space:nowrap;text-decoration:none;background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.nudge button{border:0;background:none;color:var(--muted);font-size:16px;cursor:pointer;align-self:flex-start}
+@media (prefers-reduced-motion: no-preference){.nudge.on i.live{animation:pulse 1.6s ease-in-out infinite}}
+.nudge i.live{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:6px;vertical-align:1px}
+
 /* popover */
 .pop{position:fixed;z-index:60;background:var(--panel);border:1px solid var(--accent);border-radius:var(--radius);box-shadow:0 10px 30px rgba(0,0,0,.35);padding:10px 12px;font-size:14px;width:min(360px,calc(100vw - 20px))}
 .pop[hidden]{display:none}
@@ -333,8 +349,9 @@ h3.eyebrow{font-weight:500;margin:4px 0}
 <body>
 <header class="top">
   <div class="top-in">
-    <a class="brand" href="#home"><b>GONE Fishing</b><span>Field guide</span></a>
+    <a class="brand" id="brand" href="/" title="Open the live session tracker"><b>GONE Fishing</b><span>Field guide</span></a>
     <nav class="tabs" aria-label="Sections">
+      <a href="/" id="trackertab" class="tracker-tab" title="Live session tracker: your crew's catches on the map">● Session tracker</a>
       <a href="#home" data-tab="home">Home</a>
       <a href="#fish" data-tab="fish">Fish</a>
       <a href="#bait" data-tab="bait">Bait</a>
@@ -601,7 +618,9 @@ function mapViewer(id) {
   const st = Object.assign({structure: true, custom: true, vehicle: true, bait: true, enemy: true, depth: true, heat: false, labels: true}, LS.get("gf-mapview", {}));
   const groups = {};
   md.markers.filter(m => m.c === "bait").forEach(m => { const k = baitKey(m.l); (groups[k] = groups[k] || {l: m.l.replace(/\s*\(.*?\)/, "").replace(/\s*bait$/i, ""), n: 0}).n++; });
-  const labelled = c => c === "structure" || c === "custom" || c === "vehicle" || c === "depth";
+  const labelled = c => c === "structure" || c === "custom" || c === "vehicle" || c === "depth" || c === "bait";
+  // bait spawns are labelled with what spawns there ("Worm Bait" -> "Worm")
+  const labelText = m => m.c === "bait" ? m.l.replace(/\s*\bbait\b/i, "").trim() || m.l : m.l;
   return `<div class="mapbox" id="mapbox" data-map="${id}">
     <div class="mapbar"><h2>Map</h2>
       ${Object.entries(MK).filter(([k]) => md.markers.some(m => m.c === k)).map(([k, [l, c]]) => `<button class="tg" data-cat="${k}" style="--c:${c}" aria-pressed="${st[k] !== false}"><i></i>${l}</button>`).join("")}
@@ -612,7 +631,7 @@ function mapViewer(id) {
       <div class="mapinner ${st.heat ? "" : "nodepth"} ${st.labels === false ? "nolabels" : ""}" id="mapinner">
         <img class="bg" src="${MAPIMG[id]}" alt="Top-down map of the ${esc(MAPID[id].name)}" draggable="false">
         <img class="depth" src="${MAPDEPTH[id]}" alt="" draggable="false">
-        ${md.markers.map((m, i) => `<button class="mk ${m.c} ${st[m.c] === false ? "off" : ""}" data-i="${i}" data-c="${m.c}" ${m.c === "bait" ? `data-b="${esc(baitKey(m.l))}"` : ""} style="left:${m.x}%;top:${m.y}%;--c:${MK[m.c][1]}" title="${esc(m.l)}" aria-label="${esc(m.l)}"></button>${labelled(m.c) ? `<span class="mlabel ${st[m.c] === false ? "off" : ""}" data-c="${m.c}" style="left:${m.x}%;top:${m.y}%">${esc(m.l)}</span>` : ""}`).join("")}
+        ${md.markers.map((m, i) => `<button class="mk ${m.c} ${st[m.c] === false ? "off" : ""}" data-i="${i}" data-c="${m.c}" ${m.c === "bait" ? `data-b="${esc(baitKey(m.l))}"` : ""} style="left:${m.x}%;top:${m.y}%;--c:${MK[m.c][1]}" title="${esc(m.l)}" aria-label="${esc(m.l)}"></button>${labelled(m.c) ? `<span class="mlabel ${m.c} ${st[m.c] === false ? "off" : ""}" data-c="${m.c}" style="left:${m.x}%;top:${m.y}%">${esc(labelText(m))}</span>` : ""}`).join("")}
       </div>
       <div class="mapctl"><button data-z="in" title="Zoom in">+</button><button data-z="out" title="Zoom out">−</button><button data-z="reset" title="Fit map">⤢</button></div>
       <div class="maphint">Drag to move · scroll to zoom</div>
@@ -1281,6 +1300,45 @@ function drawGlobal() {
   $("#pl-rate").textContent = `${PL.globalTimes.length} catches in the last minute`;
   el.innerHTML = PL.global.map(c => `<div class="frow ${String(c.profileId) === PL.id ? "me" : ""}"><span class="ft">${esc(ago(c.createdAt))}</span><span class="fn">${fishBtn(c.fishtype)} <small>${lb(c.weight)}</small></span><span class="fm"><a href="${GG}/player/${encodeURIComponent(c.profileId)}" target="_blank" rel="noopener">${esc(c.playername)}</a> · ${esc((c.map || "").replace(/^The /, ""))} · ${esc(c.bait || "")} <small>day ${esc(c.daycaught)} · L${c.linelevel}/R${c.rodlevel}/S${c.sinkerlevel}</small></span></div>`).join("");
 }
+
+/* ---------- session tracker: link back + "you're playing" nudge ---------- */
+const HOSTED = "https://gone-fishing.elbad.workers.dev/";
+/** whose tracker: the guide's player, else the one picked in the tracker (same site = same storage) */
+function trackerPlayer() {
+  if (PL.id) return PL.id;
+  try { return JSON.parse(localStorage.getItem("gfl-v1") || "null")?.meId || ""; } catch { return ""; }
+}
+function trackerHref() {
+  const base = location.protocol === "file:" ? HOSTED : "/";
+  const id = trackerPlayer();
+  return id ? `${base}?player=${encodeURIComponent(id)}` : base;
+}
+function updateTrackerLinks() { for (const a of [$("#brand"), $("#trackertab")]) if (a) a.href = trackerHref(); }
+let nudgeEl = null;
+async function checkPlaying() {
+  updateTrackerLinks();
+  const id = trackerPlayer();
+  if (!id || sessionStorage.getItem("gf-nudge-off") === id) return;
+  const api = await detectApi();
+  if (!api) return;
+  try {
+    const p = (await tryJson(`${api}player/${encodeURIComponent(id)}?include=recent&t=${Date.now()}`, 10000)).player;
+    const recent = p.lastactive && Date.now() - Date.parse(p.lastactive) < 15 * 60000;
+    if (!(p.steamProfile?.isPlayingTarget || recent)) { nudgeEl?.classList.remove("on"); return; }
+    if (!nudgeEl) {
+      nudgeEl = document.createElement("div");
+      nudgeEl.className = "nudge"; nudgeEl.setAttribute("role", "status");
+      document.body.append(nudgeEl);
+    }
+    nudgeEl.innerHTML = `<div><b><i class="live"></i>${esc(p.playername)}, you're fishing right now</b><span>${p.lastmap ? `${esc(p.lastmap.replace(/^The /, ""))} · ` : ""}follow your crew's catches live on the map.</span></div>
+      <a class="btn" href="${trackerHref()}">Open tracker</a><button aria-label="Dismiss" title="Dismiss">✕</button>`;
+    nudgeEl.querySelector("button").onclick = () => { nudgeEl.classList.remove("on"); sessionStorage.setItem("gf-nudge-off", id); };
+    requestAnimationFrame(() => nudgeEl.classList.add("on"));
+  } catch { /* offline or API hiccup: try again next round */ }
+}
+setTimeout(checkPlaying, 1500);
+setInterval(checkPlaying, 90000);
+addEventListener("hashchange", updateTrackerLinks);
 
 /* ---------- router ---------- */
 const VIEWS = {player: renderPlayer, home: renderHome, fish: renderFish, bait: renderBait, maps: renderMaps, threats: renderThreats, upgrades: renderUpgrades, calc: renderCalc, guides: renderGuides, catchbook: renderCatchbook, notes: renderNotes};

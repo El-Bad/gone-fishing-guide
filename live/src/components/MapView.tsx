@@ -3,10 +3,25 @@ import { MAPS, loadMarkers, worldToPct, type MapId, type Marker } from "../gameD
 import type { Catch, Member } from "../session";
 import { ago, lb } from "../util";
 
-interface Tab { id: MapId; name: string; color: string; on: boolean; pick: () => void }
+interface Tab { id: MapId; name: string; color: string; on: boolean; count?: number; here?: boolean; pick: () => void }
 interface Props { map: MapId; catches: Catch[]; members: Record<string, Member>; now: number; focusId?: number | null; selected?: string | null; tabs?: Tab[]; overlay?: ReactNode; insetLeft?: number }
 
 const MAXS = 8;
+// same marker set and colours as the field guide's map
+const MK: Record<string, [label: string, color: string]> = {
+  structure: ["Structures", "#0ea5e9"], custom: ["Clinket's shop", "#22d3ee"], vehicle: ["Boat", "#a855f7"],
+  bait: ["Bait spawns", "#10b981"], enemy: ["Enemies", "#f43f5e"], depth: ["Deepest water", "#ef4444"],
+};
+const LABELLED = new Set(["structure", "custom", "vehicle", "depth", "bait"]);
+// bait spawns are labelled with what spawns there ("Worm Bait" -> "Worm")
+const labelText = (m: Marker) => (m.c === "bait" ? m.l.replace(/\s*\bbait\b/i, "").trim() || m.l : m.l);
+// keep in sync with the depth chart bands (scripts/fetch_maps.py)
+const DBANDS: [string, string][] = [["0", "rgb(186,230,253)"], ["500", "rgb(125,211,252)"], ["1k", "rgb(56,189,248)"], ["2k", "rgb(37,99,235)"], ["2.5k", "rgb(250,204,21)"], ["3.5k", "rgb(245,158,11)"], ["4.5k", "rgb(239,68,68)"], ["6k+", "rgb(190,24,93)"]];
+const baitKey = (l: string) => l.replace(/\(.*?\)/g, "").replace(/\bbait\b/gi, "").replace(/inside.*$/i, "").trim().toLowerCase().replace(/s$/, "") || l.toLowerCase();
+type Vis = Record<string, boolean>;
+const VIS_KEY = "gfl-mapview";
+const DEFAULT_VIS: Vis = { structure: true, custom: true, vehicle: true, bait: true, enemy: true, depth: true, heat: true, labels: true };
+const loadVis = (): Vis => { try { return { ...DEFAULT_VIS, ...JSON.parse(localStorage.getItem(VIS_KEY) || "{}") }; } catch { return { ...DEFAULT_VIS }; } };
 const START_ZOOM = 1.6; // one '+' step in from 'whole map'
 
 export function MapView({ map, catches, members, now, focusId, selected, tabs = [], overlay, insetLeft = 0 }: Props) {
@@ -17,11 +32,18 @@ export function MapView({ map, catches, members, now, focusId, selected, tabs = 
   const t = useRef({ s: 1, tx: 0, ty: 0, base: 0 });
   const touched = useRef(false); // user has panned/zoomed: stop auto-framing
   const [markers, setMarkers] = useState<Marker[]>([]);
-  const [showMarkers, setShowMarkers] = useState(true);
-  const [showDepth, setShowDepth] = useState(false);
+  const [vis, setVis] = useState<Vis>(loadVis); // everything on by default, like the field guide
+  const toggle = (k: string) => setVis((v) => { const n = { ...v, [k]: !v[k] }; localStorage.setItem(VIS_KEY, JSON.stringify(n)); return n; });
+  const [bait, setBait] = useState<string | null>(null);
   const [info, setInfo] = useState<string>("Drag to move · scroll to zoom");
 
-  useEffect(() => { loadMarkers().then((m) => setMarkers(m[map]?.markers.filter((x: Marker) => x.c === "structure" || x.c === "custom" || x.c === "vehicle") ?? [])); }, [map]);
+  useEffect(() => { setBait(null); loadMarkers().then((m) => setMarkers(m[map]?.markers ?? [])); }, [map]);
+  const cats = useMemo(() => Object.keys(MK).filter((k) => markers.some((m) => m.c === k)), [markers]);
+  const baits = useMemo(() => {
+    const g = new Map<string, { label: string; n: number }>();
+    for (const m of markers) if (m.c === "bait") { const k = baitKey(m.l); const e = g.get(k) ?? { label: m.l.replace(/\s*\(.*?\)/, "").replace(/\s*bait$/i, ""), n: 0 }; e.n++; g.set(k, e); }
+    return [...g.entries()].sort((a, b) => a[1].label.localeCompare(b[1].label));
+  }, [markers]);
 
   const dots = useMemo(() => catches.filter((c) => c.x != null && c.y != null).map((c) => ({ c, p: worldToPct(map, c.x!, c.y!) })), [catches, map]);
   const maxW = Math.max(1, ...dots.map((d) => d.c.weight));
@@ -96,18 +118,29 @@ export function MapView({ map, catches, members, now, focusId, selected, tabs = 
   return (
     <div className="mapbox">
       <div className="mapbar">
-        {tabs.length ? <div className="maptabs">{tabs.map((t) => <button key={t.id} aria-pressed={t.on} style={{ ["--mc" as string]: t.color }} onClick={t.pick}>{t.name}</button>)}</div> : <h2>{MAPS[map].name}</h2>}
+        {tabs.length ? <div className="maptabs" role="tablist" aria-label="Map">{tabs.map((t) => <button key={t.id} role="tab" aria-selected={t.on} aria-pressed={t.on} style={{ ["--mc" as string]: t.color }} onClick={t.pick} title={`${t.name}${t.here ? " (where you are)" : ""}${t.count ? `: ${t.count} catches this session` : ""}`}>{t.here && <i className="here" />}{t.name}{t.count ? <small>{t.count}</small> : null}</button>)}</div> : <h2>{MAPS[map].name}</h2>}
         <span className="grow" />
-        <button className="tg" aria-pressed={showMarkers} onClick={() => setShowMarkers(!showMarkers)}>Landmarks</button>
-        <button className="tg" aria-pressed={showDepth} onClick={() => setShowDepth(!showDepth)}>Depth chart</button>
+        <div className="mapopts">
+          {cats.map((k) => <button key={k} className="tg" style={{ ["--c" as string]: MK[k][1] }} aria-pressed={vis[k]} onClick={() => toggle(k)}><i />{MK[k][0]}</button>)}
+          <button className="tg" style={{ ["--c" as string]: "#facc15" }} aria-pressed={vis.heat} onClick={() => toggle("heat")}>Depth chart</button>
+          <button className="tg" aria-pressed={vis.labels} onClick={() => toggle("labels")}>Labels</button>
+        </div>
       </div>
       <div className="mapview" ref={viewRef}>
         <div className="mapinner" ref={innerRef}>
           <img className="bg" src={`/maps/${map}.webp`} alt={`Top-down map of the ${MAPS[map].name}`} draggable={false} />
-          <img className="depth" src={`/maps/${map}-depth.webp`} alt="" draggable={false} style={{ opacity: showDepth ? 0.6 : 0 }} />
-          {showMarkers && markers.map((m, i) => (
-            <span key={i} className="lm" style={{ left: `${m.x}%`, top: `${m.y}%` }}><i />{m.l}</span>
-          ))}
+          <img className="depth" src={`/maps/${map}-depth.webp`} alt="" draggable={false} style={{ opacity: vis.heat ? 0.6 : 0 }} />
+          {markers.map((m, i) => {
+            const hl = bait != null && m.c === "bait" && baitKey(m.l) === bait;
+            if (!vis[m.c] && !hl) return null;
+            return (
+              <span key={i}>
+                <button className={`mk ${m.c}${hl ? " hl" : ""}`} style={{ left: `${m.x}%`, top: `${m.y}%`, ["--c" as string]: MK[m.c]?.[1] ?? "#fff" }}
+                  title={m.l} aria-label={m.l} onClick={() => setInfo(`${m.l} · ${MK[m.c]?.[0] ?? m.c}`)} />
+                {vis.labels && LABELLED.has(m.c) && <span className={`mlabel ${m.c}`} style={{ left: `${m.x}%`, top: `${m.y}%` }}>{labelText(m)}</span>}
+              </span>
+            );
+          })}
           {dots.slice().reverse().sort((a, b) => Number(a.c.pid === selected) - Number(b.c.pid === selected)).map(({ c, p }) => {
             const size = 10 + 14 * Math.sqrt(c.weight / maxW);
             const fresh = c.fresh && now - c.fresh < 60_000;
@@ -129,6 +162,30 @@ export function MapView({ map, catches, members, now, focusId, selected, tabs = 
         <span>{info}</span>
         <span className="eyebrow">{withPos} catch{withPos === 1 ? "" : "es"} placed{without > 0 ? ` · ${without} still loading` : ""}</span>
       </div>
+      {vis.heat && (
+        <div className="dlegend">
+          <span>Deepest catches logged:</span>
+          <span className="dscale">{DBANDS.map(([l, c]) => <span key={l} style={{ ["--c" as string]: c }}><i /><small>{l}</small></span>)}</span>
+          <span>White lines = 2,500 (big fish) and 4,500.</span>
+        </div>
+      )}
+      {baits.length > 0 && (
+        <div className="baitchips">
+          <span className="eyebrow">Find bait:</span>
+          {baits.map(([k, g]) => (
+            <button key={k} className="chip" aria-pressed={bait === k} onClick={() => {
+              if (bait === k) { setBait(null); return; }
+              setBait(k);
+              const ms = markers.filter((m) => m.c === "bait" && baitKey(m.l) === k);
+              const xs = ms.map((m) => m.x), ys = ms.map((m) => m.y);
+              const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 12);
+              touched.current = true;
+              centerOn((Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...ys) + Math.min(...ys)) / 2, Math.min(4, 70 / span));
+              setInfo(`${g.label}: ${ms.length} spawn${ms.length > 1 ? "s" : ""} highlighted`);
+            }}>{g.label}{g.n > 1 ? ` ×${g.n}` : ""}</button>
+          ))}
+        </div>
+      )}
       <div className="legend">
         {Object.values(members).filter((m) => m.status !== "ignored").map((m) => (
           <span key={m.pid}><i style={{ background: m.color }} />{m.name}</span>

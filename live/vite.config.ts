@@ -14,6 +14,8 @@ export default defineConfig({
     host: "127.0.0.1",
     fs: { allow: [".."] },
     proxy: {
+      // shared lobbies live in the Worker: `npm run dev` also starts it (wrangler dev, local D1) on port 8787
+      "/lobby": { target: "http://127.0.0.1:8787", changeOrigin: true },
       "/gf-api": {
         target: "https://gonefishing.gg",
         changeOrigin: true,

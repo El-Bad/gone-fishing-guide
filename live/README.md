@@ -10,14 +10,19 @@ A local Vite + React + TypeScript app that follows your GONE Fishing play sessio
 - **Group totals:** fish, weight, species, fish/hour, biggest catch, legendaries, session length; per-player table; per-species table with who caught what.
 - **Catch feed:** a live list overlaid on the map. New catches slide in. It's grouped by in-game day, with each fish coloured by tier, a size badge for its species (tiny to record), its weight and its gold value. Hide it with ✕.
 - **Value:** each catch's trader gold, using the game's own weight-to-price curves times that catch's bonuses (Fish Whisperer, hotspot, beer, day, golden totem, doubloons, Jeremy Wade). Cooking, totem shop buffs and gambles aren't included. `src/data/goldTable.json` was sampled from gonefishing.gg/fish-curves on 2026-11-20 and matches the site's per-catch values within a few percent. Sort the players by fish, weight or value.
-- **Map:** each catch drawn on the top-down map in the player's colour (dot size = weight). Drag to pan, scroll to zoom, landmarks and depth chart toggles. Click a catch in the list to fly to it.
+- **Map:** each catch drawn on the top-down map in the player's colour (dot size = weight), over everything the field guide's map shows: structures, Clinket's shop, boat, bait spawns, enemies, deepest water, labels and the depth chart (all on by default, each with a toggle), plus the bait finder. Drag to pan, scroll to zoom. Click a catch in the list to fly to it.
+- **Shared lobbies:** the app publishes who is playing together (plus each catch's map position) to the Worker. When anyone in that game opens the app, they see the whole crew and the session's full history at once, without waiting for detection. Removing a player (×) removes them from the shared lobby too. Only public gonefishing.gg data is stored; catches always come from gonefishing.gg's own logs (`worker/lobby.ts`).
 
 ## Run
 
 ```
 npm install
-npm run dev        # http://127.0.0.1:5173
+npm run dev        # http://127.0.0.1:5173 (Vite) + the Worker on :8787 (wrangler dev, local D1 for shared lobbies)
 ```
+
+`npm run dev:app` runs only Vite. The app still works then, just without shared lobbies.
+
+**Deploying:** `npm run deploy`. Shared lobbies use the D1 database `gone-fishing` (its id is in `wrangler.jsonc`); the Worker creates its tables on first use.
 
 Your profile defaults to gonefishing.gg profile 98602. Crew, ignored players and session settings are saved in the browser.
 

@@ -5,12 +5,13 @@
   "type": "module",
   "scripts": {
     "predev": "node scripts/prepare-public.mjs",
-    "dev": "vite",
+    "dev": "node scripts/dev.mjs",
     "build": "node scripts/prepare-public.mjs && tsc --noEmit && vite build",
     "preview": "npm run build && wrangler dev",
     "deploy": "npm run build && wrangler deploy",
     "typecheck": "tsc --noEmit && tsc --noEmit -p worker",
-    "test": "vitest run"
+    "test": "vitest run",
+    "dev:app": "vite"
   },
   "dependencies": {
     "react": "^19.0.0",

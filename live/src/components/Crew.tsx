@@ -57,6 +57,11 @@ export function Crew({ s, catches, now, selected, onSelect }: Props) {
         <p className="hint">Watching for players on your map and in-game day ({s.myMap?.replace(/^The /, "") ?? "waiting for your first catch"}{s.myDay ? `, day ${s.myDay}` : ""}).</p>
       )}
 
+      {s.lobby && (
+        <p className="lobbyline" title="Everyone in this lobby who opens the app sees the same crew and the whole session at once">
+          <span className="dot on" />Shared lobby · {s.lobby.members} players · synced {ago(s.lobby.syncedAt, now)}
+        </p>
+      )}
       <div className="scan">
         {s.scan.running
           ? <><span className="sbar"><i style={{ width: `${s.scan.total ? (s.scan.done / s.scan.total) * 100 : 0}%` }} /></span>
@@ -98,7 +103,7 @@ function PlayerCard({ m, cs, rank, sort, share, now, selected, dim, onClick }: {
         {m.avatar ? <img src={m.avatar} alt="" referrerPolicy="no-referrer" /> : <span className="ph" style={{ background: m.color }} />}
         <div className="who">
           <b>{m.name}</b>
-          {m.status === "me" ? <span className="tag me">you</span> : m.auto ? <span className="tag">auto</span> : <span className="tag">added</span>}
+          {m.status === "me" ? <span className="tag me">you</span> : m.shared ? <span className="tag shared" title="Added from the shared lobby: another player in your game already uses the app">shared</span> : m.auto ? <span className="tag">auto</span> : <span className="tag">added</span>}
           <div className="sub">
             <span className={`dot${playing ? " on" : ""}`} title={m.inGame ? "Steam says they're in GONE Fishing" : playing ? "Caught a fish in the last 10 minutes" : ""} />
             {playing ? "playing" : "idle"} · last catch {ago(m.lastActive ?? latest?.at, now)}
