@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { gambleNet, sumGold } from "./value";
+import { numFmt } from "./util";
 import type { Catch, Gamble } from "./session";
 
 /** which gold the app counts: catches + gamble results, catches only, or gambles only. Shared by stats and player cards.
@@ -17,4 +18,4 @@ export function valueOf(cs: Catch[], gs: Gamble[], m: ValueMode) {
   return m === "catches" ? c : m === "gambles" ? g : c + g;
 }
 /** "+54.6" / "−3.2" */
-export const signed = (n: number, digits = 1) => `${n > 0 ? "+" : n < 0 ? "−" : "±"}${Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: digits })}`;
+export const signed = (n: number, digits = 1) => `${n > 0 ? "+" : n < 0 ? "−" : "±"}${numFmt(digits).format(Math.abs(n))}`;

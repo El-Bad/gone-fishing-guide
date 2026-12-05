@@ -2,15 +2,16 @@ import { useMemo, useState } from "react";
 import type { Catch, Gamble, Member } from "../session";
 import { fmt } from "../util";
 import { catchGold } from "../value";
-import { signed, useValueMode, type ValueMode } from "../valueMode";
+import { signed, type ValueMode } from "../valueMode";
 import { Axes, H, PAD, Tip, clock, ticks, useModal, useWidth } from "./GambleChart";
+import { OverlayScroll } from "./OverlayScroll";
 
 /**
  * Where the session's gold came from: each player's share, the species that paid, and the running total.
  * Counts gold the same way as the Players panel (Total / Catches / Gambles, one shared setting).
  */
 export function GoldChart({ catches, gambles, members, onClose }: { catches: Catch[]; gambles: Gamble[]; members: Record<string, Member>; onClose: () => void }) {
-  const mode = useValueMode(); // counts gold the way the Players panel is set (Total / Catches / Gambles)
+  const mode = "total" as ValueMode; // always everything: catch value plus gamble results
   useModal(onClose);
   const name = (pid: string) => members[pid]?.name ?? `Player ${pid}`;
   const val = (catchG: number, gambleG: number, m: ValueMode = mode) => (m === "catches" ? catchG : m === "gambles" ? gambleG : catchG + gambleG);
@@ -43,7 +44,7 @@ export function GoldChart({ catches, gambles, members, onClose }: { catches: Cat
 
   return (
     <div className="gc-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="gc" role="dialog" aria-label="Where the gold came from">
+      <OverlayScroll className="gc" bodyClassName="gc-body" role="dialog" aria-label="Where the gold came from">
         <div className="gc-head">
           <h2>Gold</h2>
           <button className="fclose" onClick={onClose} title="Close (Esc)">✕</button>
@@ -102,8 +103,8 @@ export function GoldChart({ catches, gambles, members, onClose }: { catches: Cat
             {rows.length > 1 && <tr className="tot"><td>Everyone</td><td className="n">{catches.length}</td><td className="n">{mode === "gambles" ? signed(total, 0) : `≈${fmt(total, 0)}`}g</td><td className="n">100%</td></tr>}
           </tbody>
         </table>
-        <p className="hint">Counted as set under Value in Players ({mode === "total" ? "catches plus gamble results" : mode === "catches" ? "catches only" : "gamble results only"}). Catch gold is the trader price before cooking and totem buffs.</p>
-      </div>
+        <p className="hint">Gold is catch value plus gamble results. Catch value is the trader price before cooking and totem buffs.</p>
+      </OverlayScroll>
     </div>
   );
 }

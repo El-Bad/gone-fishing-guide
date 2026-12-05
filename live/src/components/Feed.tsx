@@ -1,8 +1,11 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
+import { Ago } from "./Ago";
+import { OverlayScroll } from "./OverlayScroll";
 import { fishImg } from "../fishImage";
 import { FISH, MAPS, mapId, tierLabel } from "../gameData";
 import type { Catch, Gamble, Member } from "../session";
-import { ago, fmt, lb } from "../util";
+import { clock, dateFmt, fmt, lb } from "../util";
+const MD = { month: "short", day: "numeric" } as const;
 import { catchGold, gambleNet, sumGold } from "../value";
 import { signed } from "../valueMode";
 import { sizeOf } from "../size";
@@ -15,9 +18,11 @@ const tierKey = (fish: string) => {
 const gold = (n: number | null) => (n == null ? "" : `${fmt(n, n < 100 ? 1 : 0)}g`);
 
 type Item = { kind: "catch"; c: Catch; at: number } | { kind: "gamble"; g: Gamble; at: number; day: number; map: string };
-interface Props { catches: Catch[]; gambles: Gamble[]; members: Record<string, Member>; now: number; selected: string | null; onPick: (c: Catch) => void; open: boolean; onToggle: () => void }
+interface Props { catches: Catch[]; gambles: Gamble[]; members: Record<string, Member>; selected: string | null; onPick: (c: Catch) => void; open: boolean; onToggle: () => void; onExpand: () => void;
+  /** a gamble row was clicked: show where gambling happens on that map */
+  onGamble?: (map: string) => void }
 
-export function Feed({ catches, gambles, members, now, selected, onPick, open, onToggle }: Props) {
+export function Feed({ catches, gambles, members, selected, onPick, open, onToggle, onExpand, onGamble }: Props) {
   // catches and gambles in one timeline; a gamble has no in-game day, so it takes the day + map of that
   // player's catch just before it (else anyone's)
   const list = useMemo(() => {
@@ -50,9 +55,13 @@ export function Feed({ catches, gambles, members, now, selected, onPick, open, o
       <div className="feedh">
         <b>Catch feed</b>
         <span className="eyebrow">{selected ? members[selected]?.name : "everyone"}</span>
+        <span className="grow" />
+        <button className="fexpand" onClick={onExpand} title="Open the full catch log: every detail, filters and sorting">
+          <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true"><path d="M7.5 1.5h4v4M5.5 11.5h-4v-4M11.5 1.5 7.5 5.5M1.5 11.5l4-4" /></svg>Full log
+        </button>
         <button className="fclose" onClick={onToggle} title="Hide the feed">✕</button>
       </div>
-      <div className="fitems">
+      <OverlayScroll className="fitemswrap" bodyClassName="fitems">
         {list.length === 0 && <p className="hint">Waiting for the first catch…</p>}
         {groups.map((g) => {
           const mid = mapId(g.map);
@@ -61,30 +70,31 @@ export function Feed({ catches, gambles, members, now, selected, onPick, open, o
           return (
             <section key={g.key} className="fgroup">
               <h4 className="fday">
-                {g.sid && <span className="fpast" title="From a past session">{new Date(g.items[0].at).toLocaleDateString([], { month: "short", day: "numeric" })}</span>}
+                {g.sid && <span className="fpast" title="From a past session">{dateFmt(MD).format(g.items[0].at)}</span>}
                 <span>Day {g.day}</span>
                 {mid && <span className="md" style={{ background: MAPS[mid].color }}>{MAPS[mid].code}</span>}
                 <span className="fdaystats">{cs.length} fish · {lb(cs.reduce((a, c) => a + c.weight, 0))} · ≈{gold(sumGold(cs))}{gs.length > 0 && <> · <span className={gambleNet(gs) >= 0 ? "up" : "down"}>{signed(gambleNet(gs))}g gambled</span></>}</span>
               </h4>
               {g.items.map((it) => it.kind === "catch"
-                ? <FeedRow key={`c${it.c.id}`} c={it.c} m={members[it.c.pid]} now={now} onPick={onPick} />
-                : <GambleRow key={`g${it.g.id}`} g={it.g} m={members[it.g.pid]} now={now} />)}
+                ? <FeedRow key={`c${it.c.id}`} c={it.c} m={members[it.c.pid]} onPick={onPick} />
+                : <GambleRow key={`g${it.g.id}`} g={it.g} m={members[it.g.pid]} map={it.map} onGamble={onGamble} />)}
             </section>
           );
         })}
-      </div>
+      </OverlayScroll>
     </div>
   );
 }
 
 /** fish on the left with its stats under the name; the player on the right with bait and time under their name */
-function FeedRow({ c, m, now, onPick }: { c: Catch; m?: Member; now: number; onPick: (c: Catch) => void }) {
+// rows only re-render when their own catch or player changes ("x ago" updates itself)
+const FeedRow = memo(function FeedRow({ c, m, onPick }: { c: Catch; m?: Member; onPick: (c: Catch) => void }) {
   const sz = sizeOf(c.fish, c.weight);
   const g = catchGold(c);
-  const fresh = c.fresh && now - c.fresh < 12_000;
+  const fresh = c.fresh && Date.now() - c.fresh < 12_000;
   return (
     <button className={`fi t-${tierKey(c.fish)}${fresh ? " fresh" : ""}`} style={{ ["--pc" as string]: m?.color ?? "#888" }} onClick={() => onPick(c)}
-      title={`${c.fish} · ${tierLabel(c.fish)} · ${lb(c.weight)}${sz ? ` (${sz.vsAvg.toFixed(1)}× average, ${Math.round(sz.vsRecord * 100)}% of record)` : ""}${g != null ? ` · ≈${fmt(g, 1)} gold` : ""} · ${new Date(c.at).toLocaleTimeString()}`}>
+      title={`${c.fish} · ${tierLabel(c.fish)} · ${lb(c.weight)}${sz ? ` (${sz.vsAvg.toFixed(1)}× average, ${Math.round(sz.vsRecord * 100)}% of record)` : ""}${g != null ? ` · ≈${fmt(g, 1)} gold` : ""} · ${clock(c.at)}`}>
       <FishPic name={c.fish} />
       <span className="fl1">
         <b className="fname">{c.fish}</b>
@@ -96,20 +106,20 @@ function FeedRow({ c, m, now, onPick }: { c: Catch; m?: Member; now: number; onP
         {c.depth != null && <span className="fdep">↓{fmt(c.depth, 0)}</span>}
       </span>
       <Who m={m} pid={c.pid} />
-      <span className="fr2">{c.bait ?? "—"}{c.score != null ? ` ${fmt(c.score, 0)}` : ""} · <span className="fago">{ago(c.at, now)}</span></span>
+      <span className="fr2">{c.bait ?? "—"}{c.score != null ? ` ${fmt(c.score, 0)}` : ""} · <span className="fago"><Ago t={c.at} /></span></span>
       <Avatar m={m} />
       {sz && <span className="frec"><i style={{ width: `${Math.max(3, Math.sqrt(sz.vsRecord) * 100)}%` }} /></span>}
     </button>
   );
-}
+});
 
 /** a gamble at the trader: gold before -> after, won or lost */
-function GambleRow({ g, m, now }: { g: Gamble; m?: Member; now: number }) {
+const GambleRow = memo(function GambleRow({ g, m, map, onGamble }: { g: Gamble; m?: Member; map: string; onGamble?: (map: string) => void }) {
   const d = g.after - g.before, pct = g.before > 0 ? (d / g.before) * 100 : null;
-  const fresh = g.fresh && now - g.fresh < 12_000;
+  const fresh = g.fresh && Date.now() - g.fresh < 12_000;
   return (
-    <div className={`fi fgam ${d >= 0 ? "won" : "lost"}${fresh ? " fresh" : ""}`} style={{ ["--pc" as string]: m?.color ?? "#888" }}
-      title={`Gamble: ${g.fish} ${fmt(g.before, 1)}g → ${fmt(g.after, 1)}g (${signed(d)}g) · ${new Date(g.at).toLocaleTimeString()}`}>
+    <button className={`fi fgam ${d >= 0 ? "won" : "lost"}${fresh ? " fresh" : ""}`} style={{ ["--pc" as string]: m?.color ?? "#888" }} onClick={() => onGamble?.(map)}
+      title={`Gamble: ${g.fish} ${fmt(g.before, 1)}g → ${fmt(g.after, 1)}g (${signed(d)}g) · ${clock(g.at)} · show the gambling pool`}>
       <FishPic name={g.fish} />
       <span className="fl1">
         <b className="fname">{g.fish}</b>
@@ -120,11 +130,11 @@ function GambleRow({ g, m, now }: { g: Gamble; m?: Member; now: number }) {
         <span className={`fgd ${d >= 0 ? "up" : "down"}`}>{signed(d)}g</span>
       </span>
       <Who m={m} pid={g.pid} />
-      <span className="fr2">{pct != null && <span className={d >= 0 ? "up" : "down"}>{signed(pct, 0)}%</span>} · <span className="fago">{ago(g.at, now)}</span></span>
+      <span className="fr2">{pct != null && <span className={d >= 0 ? "up" : "down"}>{signed(pct, 0)}%</span>} · <span className="fago"><Ago t={g.at} /></span></span>
       <Avatar m={m} />
-    </div>
+    </button>
   );
-}
+});
 
 const Who = ({ m, pid }: { m?: Member; pid: string }) => <span className="fr1"><span className="fwho">{m?.name ?? pid}<i /></span></span>;
 const Avatar = ({ m }: { m?: Member }) => (m?.avatar

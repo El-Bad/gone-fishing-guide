@@ -4,10 +4,11 @@ type SortKey = "fish" | "weight" | "value";
 const SORTS: [SortKey, string][] = [["value", "Value"], ["weight", "Weight"], ["fish", "Fish"]];
 import { describe } from "../detect";
 import { FISH } from "../gameData";
+import { Ago } from "./Ago";
 import { usePlayerSearch } from "../usePlayerSearch";
 import { setValueMode, signed, useValueMode, valueOf, VALUE_MODES, type ValueMode } from "../valueMode";
 import { session, type Catch, type Gamble, type Member, type State } from "../session";
-import { ago, clock, fmt, lb } from "../util";
+import { clock, fmt, lb } from "../util";
 import { gambleNet, sumGold } from "../value";
 
 interface Props {
@@ -24,7 +25,8 @@ export function Crew({ s, catches, gambles, now, selected, onSelect, past }: Pro
   const [flipped, setFlipped] = useState<Set<string>>(new Set());
   const toggleOne = (pid: string) => setFlipped((s) => { const n = new Set(s); if (n.has(pid)) n.delete(pid); else n.add(pid); return n; });
   const toggleAll = () => { const v = !allOpen; setAllOpen(v); setFlipped(new Set()); localStorage.setItem("gfl-details", v ? "1" : "0"); };
-  const isOpen = (pid: string) => allOpen !== flipped.has(pid);
+  // the player you click to filter on opens too (and closes again when you go back to everyone)
+  const isOpen = (pid: string) => pid === selected || allOpen !== flipped.has(pid);
   const members = Object.values(s.members);
   const crew = past ? past.members : members.filter((m) => m.status !== "ignored");
   const ignored = members.filter((m) => m.status === "ignored");
@@ -49,16 +51,19 @@ export function Crew({ s, catches, gambles, now, selected, onSelect, past }: Pro
   return (
     <div className="panel crewpanel">
       <div className="ph2">
-        <h2>Players{past && <small className="h2sub"> · {past.label}</small>}</h2>
+        <h2>Players</h2>
+        {gear && <span className="gear" title="Line / rod / sinker upgrade levels (shared by the crew)">
+          <span><small>Line</small><b>{gear.line}</b></span><span><small>Rod</small><b>{gear.rod}</b></span><span><small>Sinker</small><b>{gear.sinker}</b></span>
+        </span>}
+        <span className="grow" />
         <div className="seg sm" role="group" aria-label="Sort players by">
           {SORTS.map(([k, l]) => <button key={k} aria-pressed={sort === k} onClick={() => setSortSaved(k)}>{l}</button>)}
         </div>
       </div>
       <div className="ptools">
-        {gear && <span className="gear" title="Line / rod / sinker upgrade levels (shared by the crew)">
-          <span><small>Line</small><b>{gear.line}</b></span><span><small>Rod</small><b>{gear.rod}</b></span><span><small>Sinker</small><b>{gear.sinker}</b></span>
-        </span>}
+        {past && <span className="pastlbl" title="Viewing a past session">{past.label}</span>}
         <span className="grow" />
+        <button className={`link showall${selected ? "" : " off"}`} onClick={() => onSelect(null)} tabIndex={selected ? 0 : -1} aria-hidden={!selected} title="Stop filtering to one player">show everyone</button>
         {sort === "value" && (
           <div className="seg sm" role="group" aria-label="Which gold counts">
             {VALUE_MODES.map(([k, l]) => <button key={k} aria-pressed={vmode === k} onClick={() => setValueMode(k)} title={k === "total" ? "Catch value plus gamble results" : k === "catches" ? "Catch value only" : "Gold won or lost gambling"}>{l}</button>)}
@@ -66,18 +71,17 @@ export function Crew({ s, catches, gambles, now, selected, onSelect, past }: Pro
         )}
         <button className={`detbtn${allOpen ? " on" : ""}`} aria-pressed={allOpen} onClick={toggleAll} title="Show every player's full stats">{allOpen ? "Hide details" : "Show details"}<span aria-hidden="true">▾</span></button>
       </div>
-      {selected && <button className="link showall" onClick={() => onSelect(null)}>show everyone</button>}
       <div className="crew">
         {rows.map(({ m, cs, gs, v }) => <PlayerCard key={m.pid} past={!!past} open={isOpen(m.pid)} onExpand={() => toggleOne(m.pid)}
           rank={rows.findIndex((r) => r.v === v) + 1} sort={sort} vmode={vmode} v={v} gs={gs} share={Math.max(0, v) / total} m={m} cs={cs} now={now} selected={selected === m.pid} dim={!!selected && selected !== m.pid} onClick={() => onSelect(selected === m.pid ? null : m.pid)} />)}
       </div>
-      {!past && <Live s={s} now={now} crew={crew} cands={cands} ignored={ignored} />}
+      {!past && <Live s={s} crew={crew} cands={cands} ignored={ignored} />}
     </div>
   );
 }
 
 /** live-session extras: possible crewmates, lobby sync, history scan, adding players */
-function Live({ s, now, crew, cands, ignored }: { s: State; now: number; crew: Member[]; cands: State["candidates"][string][]; ignored: Member[] }) {
+function Live({ s, crew, cands, ignored }: { s: State; crew: Member[]; cands: State["candidates"][string][]; ignored: Member[] }) {
   return (
     <>
       {cands.length > 0 && (
@@ -101,7 +105,7 @@ function Live({ s, now, crew, cands, ignored }: { s: State; now: number; crew: M
 
       {s.lobby && (
         <p className="lobbyline" title="Everyone in this lobby who opens the app sees the same crew and the whole session at once">
-          <span className="dot on" />{s.lobby.members > 1 ? `Shared lobby · ${s.lobby.members} players` : "Session stored online"} · synced {ago(s.lobby.syncedAt, now)}
+          <span className="dot on" />{s.lobby.members > 1 ? `Shared lobby · ${s.lobby.members} players` : "Session stored online"} · synced <Ago t={s.lobby.syncedAt} />
         </p>
       )}
       <div className="scan">
@@ -153,7 +157,7 @@ function PlayerCard({ m, cs, gs, rank, sort, vmode, v, share, now, selected, dim
           {m.status === "me" ? <span className="tag me">you</span> : past ? null : m.shared ? <span className="tag shared" title="Added from the shared lobby: another player in your game already uses the app">shared</span> : m.auto ? <span className="tag">auto</span> : <span className="tag">added</span>}
           {past ? <div className="sub">{cs.length ? `${clock(cs[cs.length - 1].at)}–${clock(cs[0].at)}` : "no catches"}</div> : <div className="sub">
             <span className={`dot${playing ? " on" : ""}`} title={m.inGame ? "Steam says they're in GONE Fishing" : playing ? "Caught a fish in the last 10 minutes" : ""} />
-            {playing ? "playing" : "idle"} · last catch {ago(m.lastActive ?? latest?.at, now)}
+            {playing ? "playing" : "idle"} · last catch <Ago t={m.lastActive ?? latest?.at} />
           </div>}
         </div>
         <div className="num">
@@ -164,25 +168,35 @@ function PlayerCard({ m, cs, gs, rank, sort, vmode, v, share, now, selected, dim
       </div>
       <span className="share" title={`${Math.round(share * 100)}% of the group's ${sort === "fish" ? "fish" : sort}`}><i style={{ width: `${share * 100}%`, background: m.color }} /></span>
       <div className="pquick">
-        {!open && <>
-          <span title={best ? best.fish : undefined}><b>{best ? lb(best.weight) : "—"}</b> biggest</span>
-          <span title="Catch value plus gamble results"><b className="gold">≈{fmt(gold + gnet, 0)}g</b> total</span>
-          <span><b>{cs.length}</b> fish</span>
-        </>}
+        {open
+          ? <span className="peq" title="Total gold = catch value + gamble results">
+              <span className="pt"><b className="gold">≈{fmt(gold + gnet, 0)}g</b><small>total</small></span>
+              <span className="op">=</span>
+              <span><b className="gold">≈{fmt(gold, 0)}g</b><small>catches</small></span>
+              <span className="op">{gnet < 0 ? "−" : "+"}</span>
+              <span title={gs.length ? `${gs.length} gambles: ${gwon} won, ${gs.length - gwon} lost` : "No gambles this session"}>
+                <b className={gs.length ? (gnet >= 0 ? "up" : "down") : undefined}>{fmt(Math.abs(gnet), 0)}g</b><small>gambles{gs.length ? ` ${gwon}/${gs.length}` : ""}</small>
+              </span>
+            </span>
+          : <>
+              <span title="Catch value plus gamble results"><b className="gold">≈{fmt(gold + gnet, 0)}g</b> gold</span>
+              <span><b>{cs.length}</b> fish</span>
+              <span className="pbig" title={best ? `Biggest: ${best.fish} · ${lb(best.weight)}` : undefined}>{best ? <><b>{lb(best.weight)}</b> {best.fish}</> : <><b>—</b> biggest</>}</span>
+            </>}
         <button className="pexp" aria-expanded={open} title={open ? "Hide this player's details" : "Show this player's details"} aria-label={open ? "Hide details" : "Show details"} onClick={(e) => { e.stopPropagation(); onExpand(); }}><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 5.2 7 9.2 11 5.2" /></svg></button>
       </div>
-      {open && <dl className="pstats">
-        <div><dt>Fish</dt><dd>{cs.length}</dd></div>
-        <div><dt>Weight</dt><dd>{lb(weight)}</dd></div>
-        <div title="Trader gold for the catches, before cooking, totem buffs and gambles"><dt>Catches</dt><dd className="gold">≈{fmt(gold, 0)}g</dd></div>
-        <div title={gs.length ? `${gs.length} gambles: ${gwon} won, ${gs.length - gwon} lost` : "No gambles this session"}><dt>Gambles</dt><dd className={gs.length ? (gnet >= 0 ? "up" : "down") : undefined}>{gs.length ? `${signed(gnet, 0)}g (${gwon}/${gs.length})` : "—"}</dd></div>
-        <div title="Catch value plus gamble results"><dt>Total</dt><dd className="gold">≈{fmt(gold + gnet, 0)}g</dd></div>
-        <div><dt>Species</dt><dd>{species}{big ? <span className="gold"> · {big}★</span> : ""}</dd></div>
-        <div className="wide"><dt>Biggest</dt><dd>{best ? `${best.fish} · ${lb(best.weight)}` : "—"}</dd></div>
-        <div><dt>Top bait</dt><dd>{topBait ? `${topBait[0]} ×${topBait[1]}` : "—"}</dd></div>
-        <div title="average / best bait score"><dt>Bait</dt><dd>{scores.length ? `${fmt(scores.reduce((a, b) => a + b, 0) / scores.length, 0)} / ${fmt(Math.max(...scores), 0)}` : "—"}</dd></div>
-        <div><dt>Deepest</dt><dd>{depths.length ? fmt(Math.max(...depths), 0) : "—"}</dd></div>
-      </dl>}
+      <div className={`pdetwrap${open ? " open" : ""}`} aria-hidden={!open}><div className="pdet">
+        <hr className="psep" />
+        <dl className="pgrid">
+          <div className="wide"><dt>Biggest</dt><dd>{best ? `${best.fish} · ${lb(best.weight)}` : "—"}</dd></div>
+          <div><dt>Fish</dt><dd>{cs.length}</dd></div>
+          <div><dt>Weight</dt><dd>{lb(weight)}</dd></div>
+          <div><dt>Species</dt><dd>{species}{big ? <span className="gold"> · {big}★</span> : ""}</dd></div>
+          <div><dt>Top bait</dt><dd>{topBait ? `${topBait[0]} ×${topBait[1]}` : "—"}</dd></div>
+          <div title="average / best bait score"><dt>Bait</dt><dd>{scores.length ? `${fmt(scores.reduce((a, b) => a + b, 0) / scores.length, 0)} / ${fmt(Math.max(...scores), 0)}` : "—"}</dd></div>
+          <div><dt>Deepest</dt><dd>{depths.length ? fmt(Math.max(...depths), 0) : "—"}</dd></div>
+        </dl>
+      </div></div>
     </div>
   );
 }

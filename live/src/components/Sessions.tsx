@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { FISH, MAPS, mapId } from "../gameData";
 import { session, type Catch, type SessionRecord, type State } from "../session";
-import { dayLabel, duration, fmt, lb, sessionWhen } from "../util";
+import { dayLabel, duration, fmt, hm, lb, sessionWhen } from "../util";
 import { gambleNet, sumGold } from "../value";
 import { signed } from "../valueMode";
 
@@ -147,7 +147,7 @@ export function Sessions({ s, current, now }: { s: State; current: Catch[]; now:
   );
 }
 
-const hm = (t: number) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
 
 function Compare({ cur, past, pastLabel }: { cur: ReturnType<typeof stats>; past: ReturnType<typeof stats>; pastLabel: string; now: number }) {
   const rows: [string, number, number, (n: number) => string][] = [

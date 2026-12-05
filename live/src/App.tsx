@@ -1,18 +1,20 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { MAPS, mapId, type MapId } from "./gameData";
 import { session, useSession, type Catch, type Member } from "./session";
-import { CatchList } from "./components/CatchList";
 import { Crew } from "./components/Crew";
 import { Feed } from "./components/Feed";
 import { PlayerPicker } from "./components/PlayerPicker";
 import { Sessions } from "./components/Sessions";
 import { MapView } from "./components/MapView";
-import { GroupTotals, SpeciesTable } from "./components/Totals";
+import { GroupTotals } from "./components/Totals";
+import { CatchLog } from "./components/CatchLog";
+import { OverlayScroll } from "./components/OverlayScroll";
+import { createPortal } from "react-dom";
 import { clock, sessionWhen, useNow } from "./util";
 
 export function App() {
   const s = useSession();
-  const now = useNow(2000); // keeps "x s ago" fresh
+  const now = useNow(15000); // session length etc.; "x ago" labels tick on their own (components/Ago.tsx)
   useEffect(() => session.start(), []);
   const [picking, setPicking] = useState(false);
 
@@ -64,17 +66,27 @@ export function App() {
   useEffect(() => setPicked(null), [s.viewId]);
   const map: MapId = picked ?? (viewRec ? busiest : here ?? busiest) ?? "lake";
   const [focus, setFocus] = useState<number | null>(null);
+  const [logOpen, setLogOpen] = useState(false);
+  // a gamble in the feed: fly to that map's gambling pool
+  const [spot, setSpot] = useState<{ match: string; n: number } | null>(null);
+  const showGambling = useCallback((m: string) => {
+    const id = mapId(m);
+    if (id) setPicked(id);
+    setSpot({ match: "gambl", n: Date.now() });
+  }, []);
+  const mapCatches = useMemo(() => catches.filter((c) => mapId(c.map) === map), [catches, map]);
   const [feedOpen, setFeedOpen] = useState(() => localStorage.getItem("gfl-feed") !== "0");
   const toggleFeed = () => setFeedOpen((o) => { localStorage.setItem("gfl-feed", o ? "0" : "1"); return !o; });
   const [selected, setSelected] = useState<string | null>(null); // player filter shared by map, cards and list
   const sel = selected && crewIds.has(selected) ? selected : null;
-  const pick = (c: Catch) => {
+  // stable, so memoised feed / list rows don't re-render just because App did
+  const pick = useCallback((c: Catch) => {
     const id = mapId(c.map);
     if (id) setPicked(id);
     setFocus(null);
     requestAnimationFrame(() => setFocus(c.id));
     document.querySelector(".stage")?.scrollIntoView({ behavior: "smooth" });
-  };
+  }, []);
 
   // a live session: a crew catch in the last 45 minutes (the app's session break)
   const liveNow = current.some((c) => now - c.at < 45 * 60_000);
@@ -92,7 +104,7 @@ export function App() {
       {picking && <PlayerPicker onClose={() => setPicking(false)} />}
       <div className="screen">
         <header className="top">
-          <div className="brand"><b>GONE Fishing</b><span>Session tracker</span></div>
+          <div className="brand" title="Live data from the public gonefishing.gg API. Crewmates are found by matching your map and in-game day; positions and depth come from each catch's details. Unofficial fan tool."><b>GONE Fishing</b><span>Session tracker · data from <a href="https://gonefishing.gg" target="_blank" rel="noreferrer">gonefishing.gg</a></span></div>
           {statusPill}
           <div className="sess">
             {viewRec && <span className="pill viewing" title="A past session is showing instead of the live one">
@@ -103,20 +115,19 @@ export function App() {
             {s.myMap && <span className="eyebrow">· {me?.name ?? "You"}: {s.myMap.replace(/^The /, "")}, day {s.myDay}</span>}
             <button className="btn" onClick={() => session.newSession("manual")} title="Only count catches from now on">New session</button>
             {s.sessionMode === "manual" && <button className="btn ghost" onClick={() => session.newSession("auto")} title="Start from your first catch after your last 45-minute break">Auto</button>}
-            <a className="btn ghost" href="#below">Catches ↓</a>
             <a className="btn ghost" href="/guide/index.html" title="GONE Fishing field guide: every fish, bait, map and threat">Field guide</a>
             <button className="btn ghost" onClick={() => setPicking(true)} title="Track a different player">Switch player</button>
           </div>
         </header>
         <div className="stage">
           <div className="mapcol">
-            <MapView key={map} map={map} catches={catches.filter((c) => mapId(c.map) === map)} members={members} now={now} focusId={focus} selected={sel}
+            <MapView key={map} map={map} catches={mapCatches} members={members} spot={spot} focusId={focus} selected={sel}
               insetLeft={feedOpen ? 420 : 0}
               stats={<GroupTotals catches={sel ? catches.filter((c) => c.pid === sel) : catches} gambles={sel ? gambles.filter((g) => g.pid === sel) : gambles} allCatches={catches} allGambles={gambles} selected={sel} members={members} start={viewRec?.start ?? s.sessionStart} now={viewRec ? viewRec.end : now} label={`${sel ? `${members[sel]?.name} this session` : viewRec ? `Session of ${sessionWhen(viewRec.start, viewRec.end)}` : "Whole group this session"}${included.length ? ` + ${included.length} past` : ""}`} />}
-              overlay={<Feed catches={catches} gambles={gambles} members={members} now={now} selected={sel} onPick={pick} open={feedOpen} onToggle={toggleFeed} />}
-              tabs={(Object.keys(MAPS) as MapId[]).map((id) => ({ id, name: MAPS[id].name, color: MAPS[id].color, on: id === map, count: perMap.get(id) ?? 0, here: id === here, pick: () => setPicked(id) }))} />
+              overlay={<Feed catches={catches} gambles={gambles} members={members} selected={sel} onPick={pick} open={feedOpen} onToggle={toggleFeed} onExpand={() => setLogOpen(true)} onGamble={showGambling} />}
+              tabs={(Object.keys(MAPS) as MapId[]).map((id) => ({ id, name: MAPS[id].name, color: MAPS[id].color, on: id === map, count: perMap.get(id) ?? 0, here: id === here, pick: () => { setPicked(id); setSpot(null); } }))} />
           </div>
-          <aside className="side">
+          <OverlayScroll className="sidewrap" bodyClassName="side">
             {/* playing now: players first. Not playing: past sessions first; viewing one shows its players */}
             {viewRec ? <>
               <Crew s={s} catches={catches} gambles={gambles} now={now} selected={sel} onSelect={setSelected}
@@ -130,17 +141,11 @@ export function App() {
               <Sessions s={s} current={current} now={now} />
               <p className="hint sidenote">No one in your crew has caught a fish in the last 45 minutes. Players and crew detection come back with the next catch. <button className="link" onClick={() => setShowPlayers(true)}>Show players now</button></p>
             </>}
-          </aside>
+          </OverlayScroll>
         </div>
       </div>
 
-      <main id="below">
-        <div className="grid2 b">
-          <CatchList catches={catches} members={members} now={now} onPick={pick} who={sel} onWho={setSelected} />
-          <div className="panel"><h2>By species</h2><SpeciesTable catches={sel ? catches.filter((c) => c.pid === sel) : catches} members={members} /></div>
-        </div>
-      </main>
-      <p className="foot">Live data from the public <a href="https://gonefishing.gg" target="_blank" rel="noreferrer">gonefishing.gg</a> API, relayed by the Vite dev server. Crewmates are found by matching your map and in-game day, live and by looking back through everyone's catches this session; positions and depth come from each catch's details. Unofficial fan tool.</p>
+      {logOpen && createPortal(<CatchLog catches={catches} gambles={gambles} members={members} initial={sel} onPick={pick} onClose={() => setLogOpen(false)} />, document.body)}
     </>
   );
 }

@@ -639,3 +639,237 @@ a.btn{text-decoration:none;color:inherit}
 .phead .num b{display:inline;font-size:20px;line-height:1}
 .phead .num small{font-size:11px}
 .pcard .share{margin-left:38px;width:auto}
+
+/* quick row: gold, fish, biggest (fish name truncates); details below keep it in place */
+.pquick{flex-wrap:nowrap;min-width:0}
+.pquick>span{flex:none;white-space:nowrap}
+.pquick .pbig{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pdet{margin:6px 0 0 38px}
+.pgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 14px;margin:0;font-size:12.5px}
+.pgrid>div{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:baseline;gap:8px;min-width:0}
+.pgrid>div.wide{grid-column:1/-1}
+.pgrid dt{color:var(--muted);font-size:11.5px}
+.pgrid dd{margin:0;font-family:var(--font-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.psep{border:0;border-top:1px solid rgba(255,255,255,.08);margin:5px 0}
+
+/* map picker: the current map as a tab; click for the others */
+.mappick{position:relative;flex:none}
+.maptab{display:inline-flex;align-items:center;gap:5px;font:600 12.5px var(--font-display);border:1px solid var(--line);border-top:3px solid var(--mc);background:var(--panel);color:var(--muted);padding:4px 10px;border-radius:var(--radius);cursor:pointer;white-space:nowrap}
+.maptab small{font:600 10.5px var(--font-mono);color:var(--muted);background:var(--bg);border-radius:999px;padding:0 5px}
+.maptab .here{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2px color-mix(in srgb,var(--ok) 30%,transparent)}
+.maptab.cur{color:var(--ink);background:var(--accent-soft)}
+.maptab.cur:hover,.maptab.cur[aria-expanded="true"]{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));border-top-color:var(--mc)}
+.mpcar{fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;margin-left:2px;transition:transform .15s}
+.maptab.cur[aria-expanded="true"] .mpcar{transform:rotate(180deg)}
+.mapmenu{position:absolute;left:0;top:calc(100% + 5px);z-index:30;display:grid;gap:4px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 30px rgba(0,0,0,.5);min-width:100%}
+.mapmenu .maptab{justify-content:flex-start;width:100%}
+.mapmenu .maptab:hover{color:var(--ink);background:rgba(255,255,255,.05)}
+.mapmenu .maptab[aria-selected="true"]{color:var(--ink);background:var(--accent-soft)}
+
+/* strip scrollbar: hairline, only noticeable on hover */
+.sstrip{scrollbar-width:thin;scrollbar-color:transparent transparent;padding-bottom:3px}
+.sstrip:hover{scrollbar-color:rgba(255,255,255,.18) transparent}
+.sstrip::-webkit-scrollbar{height:3px}
+.sstrip::-webkit-scrollbar-track{background:transparent}
+.sstrip::-webkit-scrollbar-thumb{background:transparent;border-radius:3px}
+.sstrip:hover::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18)}
+
+/* fish breakdown */
+.fc-head{display:flex;align-items:center;justify-content:space-between;margin:6px 0 4px}
+.fc-head h3{margin:0}
+.fc-list{display:grid;gap:2px}
+.fc-row{display:grid;grid-template-columns:52px minmax(110px,170px) minmax(0,1fr) 38px 38px 72px 62px;align-items:center;gap:10px;padding:2px 6px;border-radius:6px;font-size:12.5px}
+.fc-row:hover{background:rgba(255,255,255,.04)}
+.fc-pic{width:52px;height:24px;object-fit:contain;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
+.fc-name{font:600 13px var(--font-display);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fc-name.t-m{color:#5fd4c6}
+.fc-name.t-l{color:var(--gold)}
+.fc-bar{height:10px;background:rgba(255,255,255,.04);border-radius:0 4px 4px 0}
+.fc-bar i{display:block;height:100%;background:var(--accent);border-radius:0 4px 4px 0;min-width:2px}
+.fc-n{font:500 12px var(--font-mono);color:var(--muted);text-align:right}
+.fc-n b{color:var(--ink);font-weight:700}
+.fc-p{font:600 12px var(--font-mono);text-align:right}
+.fc-best,.fc-g{font:500 12px var(--font-mono);text-align:right;color:var(--muted)}
+.fc-g.gold{color:var(--gold)}
+@media (max-width:640px){.fc-row{grid-template-columns:44px minmax(0,1fr) 36px 38px}.fc-bar,.fc-best,.fc-g{display:none}}
+.ptools .showall{display:inline;margin:0;font-size:12px;white-space:nowrap}
+.fc-row.fc-th{font:600 10.5px var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.05em;padding-top:0;padding-bottom:2px}
+.fc-row.fc-th:hover{background:none}
+.fc-row.fc-th span:nth-child(n+4){text-align:right}
+
+/* expanded card: total = catches + gambles in the quick row's place */
+.peq{display:flex;align-items:baseline;gap:8px;flex:1;min-width:0;white-space:nowrap;overflow:hidden}
+.peq>span:not(.op){display:inline-flex;align-items:baseline;gap:4px}
+.peq b{font:600 12.5px var(--font-mono);margin:0}
+.peq small{font:500 11px var(--font-mono);color:var(--muted)}
+.peq .pt b{font:800 16px var(--font-display)}
+.peq .op{color:var(--muted);font:600 13px var(--font-mono)}
+.pdet{margin-top:0}
+.psep{margin:4px 0 5px}
+
+/* header text shares one baseline (rank, name, time, number, unit); the avatar stays centred */
+.phead{align-items:baseline}
+.phead>img,.phead>.ph,.phead>.prank,.phead>.x{align-self:center}
+.phead .num{align-self:baseline}
+.phead .who{align-self:baseline}
+
+/* medal stripe = the card's real top border, so its corners meet the player-colour left edge and the right edge cleanly */
+.pcard.m1::before,.pcard.m2::before,.pcard.m3::before{content:none}
+.pcard.m1{border-top:3px solid #e3b23c}
+.pcard.m2{border-top:3px solid #c3cbd3}
+.pcard.m3{border-top:3px solid #c0663a}
+/* rank text on the shared baseline: plain ranks join the row's baseline; ribbon text is placed to match */
+.pcard:not(.m1):not(.m2):not(.m3) .prank{align-self:baseline;display:block;height:auto;text-align:center}
+.pcard:not(.m1):not(.m2):not(.m3) .prank>span{line-height:normal}
+.pcard.m1 .prank>span,.pcard.m2 .prank>span,.pcard.m3 .prank>span{padding-top:10px}
+
+/* ---- performance ----
+   the feed sits on the map: a live backdrop blur had to be recomputed every frame while the map moved */
+.feed{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(14,19,21,.94)}
+/* drop-shadow filters on ~200 pictures were costly to paint; gamble rows keep their red outline */
+.fi .fpic,.fc-pic{filter:none}
+/* rows scrolled out of view aren't laid out or painted */
+.fi{content-visibility:auto;contain-intrinsic-size:auto 44px}
+.crow{content-visibility:auto;contain-intrinsic-size:auto 40px}
+.fc-row{content-visibility:auto;contain-intrinsic-size:auto 28px}
+
+/* the page is the map view: no page scrolling (panels scroll inside) */
+html,body{height:100%;overflow:hidden}
+.brand span a{color:inherit;text-decoration:underline;text-decoration-color:rgba(255,255,255,.25)}
+/* popup windows: a fixed size, so switching filters doesn't resize them; contents scroll inside */
+.gc{height:min(860px,calc(100vh - 40px));box-sizing:border-box}
+.gc.gc-wide{width:min(1120px,100%)}
+/* feed: open the full log */
+.feedh .grow{flex:1}
+.fexpand{display:inline-flex;align-items:center;gap:5px;border:1px solid color-mix(in srgb,var(--accent) 40%,var(--line));background:color-mix(in srgb,var(--accent) 9%,transparent);color:var(--ink);border-radius:6px;font:600 11.5px var(--font-display);padding:2px 8px;cursor:pointer;margin-right:4px}
+.fexpand:hover{background:color-mix(in srgb,var(--accent) 22%,transparent);border-color:var(--accent)}
+.fexpand svg{fill:none;stroke:var(--accent);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+/* catch log */
+.cl-count{font:500 12px var(--font-mono);color:var(--muted);margin-left:8px}
+.cl-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:-2px 0 10px}
+.cl-tools input{width:180px;background:var(--bg);border:1px solid var(--line);border-radius:6px;color:var(--ink);padding:5px 9px;font:inherit;font-size:13px}
+.cl-tools select{background:var(--bg);border:1px solid var(--line);border-radius:6px;color:var(--ink);padding:5px 8px;font:inherit;font-size:13px}
+.cl-table{display:grid}
+.cl-row{display:grid;grid-template-columns:92px minmax(110px,150px) 56px minmax(150px,1fr) 84px 72px minmax(90px,130px) 62px 96px;align-items:center;gap:10px;padding:3px 8px;border:0;border-left:3px solid var(--pc);border-bottom:1px solid rgba(255,255,255,.04);background:none;color:var(--ink);text-align:left;font:inherit;font-size:12.5px;cursor:pointer;content-visibility:auto;contain-intrinsic-size:auto 34px}
+.cl-row:hover{background:rgba(255,255,255,.04)}
+.cl-row.cl-th{position:sticky;top:-14px;z-index:1;background:var(--panel);border-left-color:transparent;cursor:default;font:600 10.5px var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.05em;padding-top:6px;padding-bottom:6px;content-visibility:visible}
+.cl-row .n{text-align:right}
+.cl-row .mono{font-family:var(--font-mono)}
+.cl-row .muted{color:var(--muted)}
+.cl-when{display:grid;font:500 12px var(--font-mono);line-height:1.2}
+.cl-when small{color:var(--muted);font-size:10.5px}
+.cl-who{display:flex;align-items:center;gap:6px;min-width:0}
+.cl-who img,.cl-who i{width:22px;height:22px;border-radius:5px;flex:none;object-fit:cover}
+.cl-who span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.cl-pic{width:56px;height:24px;object-fit:contain}
+.cl-gam{cursor:default;background:linear-gradient(90deg,rgba(239,68,68,.1),transparent 60%)}
+.cl-gam .cl-pic{filter:drop-shadow(1px 0 0 #ef4444) drop-shadow(-1px 0 0 #ef4444) drop-shadow(0 1px 0 #ef4444) drop-shadow(0 -1px 0 #ef4444)}
+.cl-fish{display:flex;align-items:center;gap:6px;min-width:0;white-space:nowrap}
+.cl-fish b{font:600 13px var(--font-display);overflow:hidden;text-overflow:ellipsis}
+.cl-fish b.t-m{color:#5fd4c6}
+.cl-fish b.t-l{color:var(--gold)}
+.cl-bait{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cl-bait small{color:var(--muted);font-family:var(--font-mono)}
+.cl-where{display:flex;align-items:center;gap:5px;color:var(--muted);font:500 11.5px var(--font-mono);white-space:nowrap}
+.cl-where .md{margin:0}
+.cl-where .pin{color:var(--accent)}
+.fc-best{display:grid;line-height:1.15}
+.fc-best small{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fc-row{grid-template-columns:52px minmax(110px,170px) minmax(0,1fr) 38px 38px 92px 62px}
+.cl-row{grid-template-columns:128px minmax(110px,150px) 56px minmax(150px,1fr) 124px 72px minmax(90px,130px) 58px 92px}
+.cl-when{white-space:nowrap}
+.cl-row>span.n{white-space:nowrap}
+
+/* card details: slide open/closed (grid rows 0fr <-> 1fr); everything below the header starts under the avatar */
+.pdetwrap{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .22s ease,opacity .18s ease}
+.pdetwrap.open{grid-template-rows:1fr;opacity:1}
+.pdetwrap>.pdet{overflow:hidden;min-height:0;margin:0 0 0 38px}
+.pquick{margin-left:38px}
+.psep{margin:5px 29px 5px 0}
+.pdet .pgrid:last-child{padding-bottom:2px}
+@media (prefers-reduced-motion:reduce){.pdetwrap{transition:none}}
+.psep{margin-right:40px}
+
+/* ---- overlay scrollbars (components/OverlayScroll.tsx): no gutter, slim thumb over the edge, fades in on hover/scroll */
+.ovs{position:relative;min-height:0;display:flex;flex-direction:column}
+.ovs-body{flex:1;min-height:0;overflow:auto;scrollbar-width:none;overscroll-behavior:contain}
+.ovs-body::-webkit-scrollbar{display:none}
+.ovs-thumb{position:absolute;top:0;right:2px;width:4px;border-radius:4px;background:rgba(255,255,255,.26);opacity:0;transition:opacity .25s,width .12s,background .12s;cursor:pointer;z-index:5;touch-action:none}
+.ovs:hover>.ovs-thumb,.ovs.ovs-active>.ovs-thumb,.ovs.ovs-drag>.ovs-thumb{opacity:1}
+.ovs-thumb:hover,.ovs.ovs-drag>.ovs-thumb{width:7px;right:1px;background:rgba(255,255,255,.42)}
+/* sidebar */
+.sidewrap{min-width:0}
+.side{padding-right:0}
+/* feed list */
+.fitemswrap{flex:1;min-height:0}
+/* popup windows: the window keeps its size, its body scrolls */
+.gc{padding:0;overflow:hidden;display:flex;flex-direction:column}
+.gc-body{padding:14px 16px 16px}
+/* players header: gear inline with the title; "show everyone" keeps its place so nothing jumps */
+.crewpanel .ph2{flex-wrap:nowrap;align-items:center;gap:10px}
+.crewpanel .ph2 h2{flex:none}
+.crewpanel .ph2 .gear{flex:none}
+.ptools{flex-wrap:nowrap}
+.showall.off{visibility:hidden}
+.pastlbl{font:500 11.5px var(--font-mono);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ptools .grow{min-width:0}
+.gear>span{padding:2px 6px}
+/* players toolbar never wraps: the session date gives way (…) */
+.ptools .seg{flex-wrap:nowrap;flex:none}
+.ptools .seg button{white-space:nowrap}
+.ptools .detbtn,.ptools .showall{flex:none;white-space:nowrap}
+.ptools .pastlbl{flex:0 1 auto}
+/* plain ranks (#4 and down) sit centred on the whole card, in the same column as the ribbons */
+.pcard:not(.m1):not(.m2):not(.m3) .prank>span{position:absolute;left:7px;width:30px;top:50%;transform:translateY(-50%);text-align:center;line-height:1}
+
+/* ---- map markers with icons (components/MapIcons.tsx) ---- */
+.mk{width:20px;height:20px;display:grid;place-items:center;border-width:1.5px}
+.mk svg{width:13px;height:13px;fill:none;stroke:#fff;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.mk svg .fill{fill:#fff;stroke:none}
+.mk.structure{border-radius:5px;width:20px;height:20px}
+.mk.bait{width:17px;height:17px}
+.mk.bait svg{width:11px;height:11px}
+.mk.enemy{border-radius:6px}
+.mk.depth{width:22px;height:22px;background:#ef4444;border-color:#fff;border-width:2px}
+.mk.depth svg{stroke-width:2.2}
+/* the Main Cabin: big, gold-rimmed, always labelled */
+.mk.k-maincabin{width:34px;height:34px;border-radius:9px;background:linear-gradient(160deg,#c98a43,#7a4a1e);border:2.5px solid #f0c043;box-shadow:0 0 0 2px rgba(0,0,0,.55),0 3px 10px rgba(0,0,0,.7);z-index:2}
+.mk.k-maincabin svg{width:22px;height:22px;stroke-width:1.6}
+.mlabel.k-maincabin{transform:translate(22px,-50%);font:800 13.5px var(--font-display);color:#ffe7a8;letter-spacing:.01em;z-index:2}
+.mk.k-dice{background:#be123c}
+.mk.hl{outline:3px solid #fff;outline-offset:2px;animation:mkpulse 1s ease-in-out 3}
+@keyframes mkpulse{50%{transform:translate(-50%,-50%) scale(1.7)}}
+/* feed gamble rows are buttons now */
+button.fi.fgam{cursor:pointer}
+
+/* ---- catch card on the map ---- */
+.cpop{position:absolute;z-index:8;width:290px;transform:translate(-50%,calc(-100% - 16px));background:rgba(14,19,21,.97);border:1px solid var(--line);border-top:3px solid var(--pc);border-radius:10px;padding:10px 12px 10px;box-shadow:0 14px 36px rgba(0,0,0,.6);cursor:default;font-size:12.5px;animation:cpopin .16s ease-out}
+.cpop.below{transform:translate(-50%,16px)}
+.cpop::after{content:"";position:absolute;left:50%;bottom:-7px;width:12px;height:12px;background:rgba(14,19,21,.97);border-right:1px solid var(--line);border-bottom:1px solid var(--line);transform:translateX(-50%) rotate(45deg)}
+.cpop.below::after{bottom:auto;top:-9px;border:0;border-left:1px solid var(--line);border-top:3px solid var(--pc)}
+@keyframes cpopin{from{opacity:0;margin-top:6px}}
+.cpop-x{position:absolute;top:6px;right:6px;border:0;background:none;color:var(--muted);cursor:pointer;font-size:13px;width:22px;height:22px;border-radius:5px}
+.cpop-x:hover{background:rgba(255,255,255,.08);color:var(--ink)}
+.cpop-head{display:flex;align-items:center;gap:10px;margin-bottom:6px;padding-right:20px}
+.cpop-pic{width:84px;height:36px;object-fit:contain;flex:none}
+.cpop-title{display:grid;gap:3px;min-width:0}
+.cpop-title b{font:700 15px var(--font-display);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cpop-title b.t-m{color:#5fd4c6}
+.cpop-title b.t-l{color:var(--gold)}
+.cpop-tags{display:flex;gap:5px}
+.cpop-big{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:6px 0;border-top:1px solid rgba(255,255,255,.07);border-bottom:1px solid rgba(255,255,255,.07);margin-bottom:6px}
+.cpop-big>span{display:grid;gap:1px}
+.cpop-big b{font:800 17px var(--font-display)}
+.cpop-big small{font:500 10.5px var(--font-mono);color:var(--muted)}
+.cpop-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;margin:0}
+.cpop-grid>div{display:grid;gap:0;min-width:0}
+.cpop-grid dt{font:500 10.5px var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.cpop-grid dd{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cpop-grid dd small{color:var(--muted);font-family:var(--font-mono)}
+.cpop-grid>div:last-child{grid-column:1/-1}
+.cpop-who{display:flex;align-items:center;gap:6px;font-weight:600}
+.cpop-who img,.cpop-who i{width:18px;height:18px;border-radius:4px;background:var(--pc);flex:none;object-fit:cover}
+/* the map's full-size image rules must not reach the card's pictures */
+.mapinner .cpop img{position:static;inset:auto;max-width:none;opacity:1;pointer-events:auto;transform:none}
+.mapinner .cpop img.cpop-pic{width:84px;height:36px;object-fit:contain}
+.mapinner .cpop .cpop-who img{width:18px;height:18px;object-fit:cover}

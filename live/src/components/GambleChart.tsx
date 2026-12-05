@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Gamble, Member } from "../session";
-import { fmt } from "../util";
+import { fmt, hm } from "../util";
 import { signed } from "../valueMode";
+import { OverlayScroll } from "./OverlayScroll";
 
 /**
  * Gambles this session: win rate, net gold, a running total and every gamble as an up/down bar.
@@ -23,7 +24,7 @@ export function GambleChart({ gambles, members, initial, onClose }: { gambles: G
 
   return (
     <div className="gc-bg" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="gc" role="dialog" aria-label="Gambles this session">
+      <OverlayScroll className="gc" bodyClassName="gc-body" role="dialog" aria-label="Gambles this session">
         <div className="gc-head">
           <h2>Gambles</h2>
           <button className="fclose" onClick={onClose} title="Close (Esc)">✕</button>
@@ -71,7 +72,7 @@ export function GambleChart({ gambles, members, initial, onClose }: { gambles: G
             )}
           </tbody>
         </table>
-      </div>
+      </OverlayScroll>
     </div>
   );
 }
@@ -108,7 +109,7 @@ export function useModal(onClose: () => void) {
 // ---- charts (plain SVG, measured to the panel width)
 
 export const H = 150, PAD = { l: 46, r: 12, t: 10, b: 22 };
-export const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+export const clock = hm;
 
 export function useWidth() {
   const ref = useRef<HTMLDivElement>(null);

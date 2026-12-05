@@ -1,7 +1,23 @@
 import { useEffect, useState } from "react";
 
+// Number/date formatters are expensive to create (toLocaleString with options builds a new one every call), and the
+// app formats thousands of values per render, so each formatter is made once and reused.
+const NF = new Map<number, Intl.NumberFormat>();
+export const numFmt = (digits: number) => {
+  let f = NF.get(digits);
+  if (!f) NF.set(digits, (f = new Intl.NumberFormat("en-US", { maximumFractionDigits: digits })));
+  return f;
+};
 export const fmt = (n: number | null | undefined, digits?: number) =>
-  n == null || !isFinite(n) ? "—" : n.toLocaleString("en-US", { maximumFractionDigits: digits ?? (Math.abs(n) < 10 ? 2 : Math.abs(n) < 1000 ? 1 : 0) });
+  n == null || !isFinite(n) ? "—" : numFmt(digits ?? (Math.abs(n) < 10 ? 2 : Math.abs(n) < 1000 ? 1 : 0)).format(n);
+const DF = new Map<string, Intl.DateTimeFormat>();
+/** cached Intl.DateTimeFormat for these options (default locale) */
+export const dateFmt = (opts: Intl.DateTimeFormatOptions) => {
+  const k = JSON.stringify(opts);
+  let f = DF.get(k);
+  if (!f) DF.set(k, (f = new Intl.DateTimeFormat(undefined, opts)));
+  return f;
+};
 export const lb = (n: number | null | undefined) => (n == null ? "—" : `${fmt(n)} lb`);
 
 export function ago(t: number | string | undefined, now = Date.now()) {
@@ -18,7 +34,17 @@ export function duration(ms: number) {
   const m = Math.max(0, Math.round(ms / 60000));
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
-export const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const CLOCK = { hour: "2-digit", minute: "2-digit" } as const;
+export const clock = (t: number) => dateFmt(CLOCK).format(t);
+/** one shared ticker for "x ago" labels: they update themselves without re-rendering their rows */
+const tickSubs = new Set<() => void>();
+let tickNow = Date.now(), tickTimer = 0;
+export function subscribeTick(f: () => void) {
+  tickSubs.add(f);
+  if (!tickTimer) tickTimer = window.setInterval(() => { tickNow = Date.now(); tickSubs.forEach((g) => g()); }, 5000);
+  return () => { tickSubs.delete(f); if (!tickSubs.size) { clearInterval(tickTimer); tickTimer = 0; } };
+}
+export const tickValue = () => tickNow;
 
 /** re-render every `ms` so relative times stay fresh */
 export function useNow(ms = 15000) {
@@ -35,8 +61,9 @@ export function dayLabel(t: number, now = Date.now()) {
   const diff = Math.floor((today.getTime() - new Date(d).setHours(0, 0, 0, 0)) / DAY);
   if (diff === 0) return "Today";
   if (diff === 1) return "Yesterday";
-  return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", ...(d.getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}) });
+  return dateFmt(d.getFullYear() !== today.getFullYear() ? { weekday: "short", month: "short", day: "numeric", year: "numeric" } : { weekday: "short", month: "short", day: "numeric" }).format(d);
 }
-const hm = (t: number) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const HM = { hour: "numeric", minute: "2-digit" } as const;
+export const hm = (t: number) => dateFmt(HM).format(t);
 /** when a session took place: "Thu, Dec 3 · 7:02 PM – 9:40 PM" */
 export const sessionWhen = (start: number, end: number) => `${dayLabel(start)} · ${hm(start)} – ${hm(end)}`;

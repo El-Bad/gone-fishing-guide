@@ -128,7 +128,18 @@ class SessionStore {
   // ---- external store plumbing
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => this.listeners.delete(fn); };
   get = () => this.state;
-  private set(patch: Partial<State>) { this.state = { ...this.state, ...patch }; this.listeners.forEach((f) => f()); this.scheduleSave(); }
+  // State changes apply at once (reads see them immediately) but React hears about them at most once a frame:
+  // the live feeds deliver several events per second, each of which used to re-render the whole page.
+  private notifyQueued = false;
+  private set(patch: Partial<State>) {
+    this.state = { ...this.state, ...patch };
+    if (!this.notifyQueued) {
+      this.notifyQueued = true;
+      const flush = () => { this.notifyQueued = false; this.listeners.forEach((f) => f()); };
+      if (document.hidden) setTimeout(flush, 250); else requestAnimationFrame(flush);
+    }
+    this.scheduleSave();
+  }
   private persist() {
     const s = this.state;
     localStorage.setItem(LS_KEY, JSON.stringify({
