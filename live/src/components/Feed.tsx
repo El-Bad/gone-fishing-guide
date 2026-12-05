@@ -1,8 +1,10 @@
 import { useMemo } from "react";
+import { fishImg } from "../fishImage";
 import { FISH, MAPS, mapId, tierLabel } from "../gameData";
-import type { Catch, Member } from "../session";
+import type { Catch, Gamble, Member } from "../session";
 import { ago, fmt, lb } from "../util";
-import { catchGold, sumGold } from "../value";
+import { catchGold, gambleNet, sumGold } from "../value";
+import { signed } from "../valueMode";
 import { sizeOf } from "../size";
 
 const tierKey = (fish: string) => {
@@ -12,17 +14,31 @@ const tierKey = (fish: string) => {
 };
 const gold = (n: number | null) => (n == null ? "" : `${fmt(n, n < 100 ? 1 : 0)}g`);
 
-interface Props { catches: Catch[]; members: Record<string, Member>; now: number; selected: string | null; onPick: (c: Catch) => void; open: boolean; onToggle: () => void }
+type Item = { kind: "catch"; c: Catch; at: number } | { kind: "gamble"; g: Gamble; at: number; day: number; map: string };
+interface Props { catches: Catch[]; gambles: Gamble[]; members: Record<string, Member>; now: number; selected: string | null; onPick: (c: Catch) => void; open: boolean; onToggle: () => void }
 
-export function Feed({ catches, members, now, selected, onPick, open, onToggle }: Props) {
-  const list = useMemo(() => (selected ? catches.filter((c) => c.pid === selected) : catches).slice(0, 200), [catches, selected]);
-  // group consecutive catches by in-game day (and map): newest group first
+export function Feed({ catches, gambles, members, now, selected, onPick, open, onToggle }: Props) {
+  // catches and gambles in one timeline; a gamble has no in-game day, so it takes the day + map of that
+  // player's catch just before it (else anyone's)
+  const list = useMemo(() => {
+    const cs = selected ? catches.filter((c) => c.pid === selected) : catches;
+    const gs = selected ? gambles.filter((g) => g.pid === selected) : gambles;
+    const where = (g: Gamble) => {
+      const before = catches.filter((c) => c.at <= g.at && c.sid === g.sid);
+      const c = before.find((x) => x.pid === g.pid) ?? before[0] ?? catches[catches.length - 1];
+      return { day: c?.day ?? 0, map: c?.map ?? "" };
+    };
+    const items: Item[] = [...cs.map((c) => ({ kind: "catch" as const, c, at: c.at })), ...gs.map((g) => ({ kind: "gamble" as const, g, at: g.at, ...where(g) }))];
+    return items.sort((a, b) => b.at - a.at).slice(0, 250);
+  }, [catches, gambles, selected]);
+  // group consecutive items by in-game day (and map): newest group first
   const groups = useMemo(() => {
-    const out: { key: string; day: number; map: string; sid?: string; items: Catch[] }[] = [];
-    for (const c of list) {
+    const out: { key: string; day: number; map: string; sid?: string; items: Item[] }[] = [];
+    for (const it of list) {
+      const day = it.kind === "catch" ? it.c.day : it.day, map = it.kind === "catch" ? it.c.map : it.map, sid = it.kind === "catch" ? it.c.sid : it.g.sid;
       const last = out[out.length - 1];
-      if (last && last.day === c.day && last.map === c.map && last.sid === c.sid) last.items.push(c);
-      else out.push({ key: `${c.sid ?? "now"}-${c.map}-${c.day}-${c.id}`, day: c.day, map: c.map, sid: c.sid, items: [c] });
+      if (last && last.day === day && last.map === map && last.sid === sid) last.items.push(it);
+      else out.push({ key: `${sid ?? "now"}-${map}-${day}-${it.kind}${it.kind === "catch" ? it.c.id : it.g.id}`, day, map, sid, items: [it] });
     }
     return out;
   }, [list]);
@@ -40,15 +56,19 @@ export function Feed({ catches, members, now, selected, onPick, open, onToggle }
         {list.length === 0 && <p className="hint">Waiting for the first catch…</p>}
         {groups.map((g) => {
           const mid = mapId(g.map);
+          const cs = g.items.flatMap((it) => (it.kind === "catch" ? [it.c] : []));
+          const gs = g.items.flatMap((it) => (it.kind === "gamble" ? [it.g] : []));
           return (
             <section key={g.key} className="fgroup">
               <h4 className="fday">
                 {g.sid && <span className="fpast" title="From a past session">{new Date(g.items[0].at).toLocaleDateString([], { month: "short", day: "numeric" })}</span>}
                 <span>Day {g.day}</span>
                 {mid && <span className="md" style={{ background: MAPS[mid].color }}>{MAPS[mid].code}</span>}
-                <span className="fdaystats">{g.items.length} fish · {lb(g.items.reduce((a, c) => a + c.weight, 0))} · ≈{gold(sumGold(g.items))}</span>
+                <span className="fdaystats">{cs.length} fish · {lb(cs.reduce((a, c) => a + c.weight, 0))} · ≈{gold(sumGold(cs))}{gs.length > 0 && <> · <span className={gambleNet(gs) >= 0 ? "up" : "down"}>{signed(gambleNet(gs))}g gambled</span></>}</span>
               </h4>
-              {g.items.map((c) => <FeedRow key={c.id} c={c} m={members[c.pid]} now={now} onPick={onPick} />)}
+              {g.items.map((it) => it.kind === "catch"
+                ? <FeedRow key={`c${it.c.id}`} c={it.c} m={members[it.c.pid]} now={now} onPick={onPick} />
+                : <GambleRow key={`g${it.g.id}`} g={it.g} m={members[it.g.pid]} now={now} />)}
             </section>
           );
         })}
@@ -57,6 +77,7 @@ export function Feed({ catches, members, now, selected, onPick, open, onToggle }
   );
 }
 
+/** fish on the left with its stats under the name; the player on the right with bait and time under their name */
 function FeedRow({ c, m, now, onPick }: { c: Catch; m?: Member; now: number; onPick: (c: Catch) => void }) {
   const sz = sizeOf(c.fish, c.weight);
   const g = catchGold(c);
@@ -64,21 +85,54 @@ function FeedRow({ c, m, now, onPick }: { c: Catch; m?: Member; now: number; onP
   return (
     <button className={`fi t-${tierKey(c.fish)}${fresh ? " fresh" : ""}`} style={{ ["--pc" as string]: m?.color ?? "#888" }} onClick={() => onPick(c)}
       title={`${c.fish} · ${tierLabel(c.fish)} · ${lb(c.weight)}${sz ? ` (${sz.vsAvg.toFixed(1)}× average, ${Math.round(sz.vsRecord * 100)}% of record)` : ""}${g != null ? ` · ≈${fmt(g, 1)} gold` : ""} · ${new Date(c.at).toLocaleTimeString()}`}>
-      {m?.avatar
-        ? <img className="fava" src={m.avatar} alt="" referrerPolicy="no-referrer" loading="lazy" />
-        : <span className="fava">{(m?.name ?? "?").charAt(0).toUpperCase()}</span>}
+      <FishPic name={c.fish} />
       <span className="fl1">
         <b className="fname">{c.fish}</b>
         {sz && <span className={`sz ${sz.k}`}>{sz.label}</span>}
-        <span className="fw">{lb(c.weight)}</span>
-        <span className="fg">{gold(g)}</span>
       </span>
       <span className="fl2">
-        <span className="fwho"><i />{m?.name ?? c.pid}</span>
-        <span className="fmeta">{c.bait ?? "—"}{c.score != null ? ` ${fmt(c.score, 0)}` : ""}{c.depth != null ? ` · ↓${fmt(c.depth, 0)}` : ""}</span>
-        <span className="fago">{ago(c.at, now)}</span>
+        <span className="fw">{lb(c.weight)}</span>
+        <span className="fg">{gold(g)}</span>
+        {c.depth != null && <span className="fdep">↓{fmt(c.depth, 0)}</span>}
       </span>
+      <Who m={m} pid={c.pid} />
+      <span className="fr2">{c.bait ?? "—"}{c.score != null ? ` ${fmt(c.score, 0)}` : ""} · <span className="fago">{ago(c.at, now)}</span></span>
+      <Avatar m={m} />
       {sz && <span className="frec"><i style={{ width: `${Math.max(3, Math.sqrt(sz.vsRecord) * 100)}%` }} /></span>}
     </button>
   );
+}
+
+/** a gamble at the trader: gold before -> after, won or lost */
+function GambleRow({ g, m, now }: { g: Gamble; m?: Member; now: number }) {
+  const d = g.after - g.before, pct = g.before > 0 ? (d / g.before) * 100 : null;
+  const fresh = g.fresh && now - g.fresh < 12_000;
+  return (
+    <div className={`fi fgam ${d >= 0 ? "won" : "lost"}${fresh ? " fresh" : ""}`} style={{ ["--pc" as string]: m?.color ?? "#888" }}
+      title={`Gamble: ${g.fish} ${fmt(g.before, 1)}g → ${fmt(g.after, 1)}g (${signed(d)}g) · ${new Date(g.at).toLocaleTimeString()}`}>
+      <FishPic name={g.fish} />
+      <span className="fl1">
+        <b className="fname">{g.fish}</b>
+        <span className="sz gam">gamble</span>
+      </span>
+      <span className="fl2">
+        <span className="fgx">{fmt(g.before, 1)}g → {fmt(g.after, 1)}g</span>
+        <span className={`fgd ${d >= 0 ? "up" : "down"}`}>{signed(d)}g</span>
+      </span>
+      <Who m={m} pid={g.pid} />
+      <span className="fr2">{pct != null && <span className={d >= 0 ? "up" : "down"}>{signed(pct, 0)}%</span>} · <span className="fago">{ago(g.at, now)}</span></span>
+      <Avatar m={m} />
+    </div>
+  );
+}
+
+const Who = ({ m, pid }: { m?: Member; pid: string }) => <span className="fr1"><span className="fwho">{m?.name ?? pid}<i /></span></span>;
+const Avatar = ({ m }: { m?: Member }) => (m?.avatar
+  ? <img className="fava" src={m.avatar} alt="" referrerPolicy="no-referrer" loading="lazy" />
+  : <span className="fava">{(m?.name ?? "?").charAt(0).toUpperCase()}</span>);
+
+/** the fish's picture (gonefishing.gg art); hidden if there isn't one */
+function FishPic({ name }: { name: string }) {
+  const src = fishImg(name, 128);
+  return src ? <img className="fpic" src={src} alt="" loading="lazy" decoding="async" onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} /> : <span className="fpic" />;
 }

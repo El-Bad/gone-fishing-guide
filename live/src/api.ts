@@ -17,6 +17,11 @@ export interface StreamCatch {
   daycaught: string; bait: string | null; baitscore: number | null; linelevel: number; rodlevel: number; sinkerlevel: number;
 }
 
+/** a gamble from a player's history (?include=gambles) */
+export interface ApiGamble { id: number; fish_type: string; before_price: number; after_price: number; created_at: string }
+/** a gamble from the live gamble feed */
+export interface StreamGamble { id: number; profileId: number; playername: string; fishType: string; beforePrice: number; afterPrice: number; createdAt: string }
+
 export interface CatchDetail {
   id: number; pid: string; name: string; fish: string; weight: number; map: string; day: number; at: number;
   x: number | null; y: number | null; depth: number | null; bait: string | null; score: number | null;
@@ -132,4 +137,8 @@ export const api = {
   search: (q: string) =>
     get<{ suggestions: { profileId: string; playerName: string; label?: string }[] }>(`player/search?q=${encodeURIComponent(q)}`),
   stream: () => new EventSource(BASE + "liveview/recent/stream"),
+  /** a player's gambles (all of them this season, newest first) */
+  gambles: async (id: string) =>
+    (await get<{ gambles?: { allGambles?: ApiGamble[]; recentGambles?: ApiGamble[] } }>(`player/${encodeURIComponent(id)}?include=gambles&t=${Math.floor(Date.now() / 30_000)}`)).gambles?.allGambles ?? [],
+  gambleStream: () => new EventSource(BASE + "livegamble/recent/stream"),
 };

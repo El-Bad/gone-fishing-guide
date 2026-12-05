@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 
 // gonefishing.gg's API sends no CORS headers, so the dev server relays it under /gf-api.
 // Read-only allow-list: only what this app uses (profiles, catch logs, single catches, the live catch stream).
-const ALLOW = /^\/gf-api\/(player\/|catch\/\d+$|liveview\/recent|seasons|challenges)/;
+const ALLOW = /^\/gf-api\/(player\/|catch\/\d+$|liveview\/recent|livegamble\/recent|seasons|challenges)/;
 
 export default defineConfig({
   plugins: [react()],
@@ -17,6 +17,16 @@ export default defineConfig({
       // shared lobbies live in the Worker: `npm run dev` also starts it (wrangler dev, local D1) on port 8787
       "/lobby": { target: "http://127.0.0.1:8787", changeOrigin: true },
       "^/sessions?([?]|$)": { target: "http://127.0.0.1:8787", changeOrigin: true }, // stored sessions (same Worker)
+      // fish pictures, resized by gonefishing.gg's image service (the Worker does the same, with edge caching)
+      "/gf-img": {
+        target: "https://gonefishing.gg",
+        changeOrigin: true,
+        rewrite: (p) => {
+          const m = p.match(/^\/gf-img\/([A-Za-z0-9]{2,40}\.png)\?w=(64|96|128)$/);
+          return m ? `/_next/image?url=${encodeURIComponent(`/images/Fish/${m[1]}`)}&w=${m[2]}&q=75` : "/404";
+        },
+        headers: { "User-Agent": "GONE Fishing field guide (local session tracker)", Accept: "image/webp,image/png" },
+      },
       "/gf-api": {
         target: "https://gonefishing.gg",
         changeOrigin: true,

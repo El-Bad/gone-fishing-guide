@@ -2,7 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import { FISH, MAPS, mapId } from "../gameData";
 import { session, type Catch, type SessionRecord, type State } from "../session";
 import { dayLabel, duration, fmt, lb, sessionWhen } from "../util";
-import { sumGold } from "../value";
+import { gambleNet, sumGold } from "../value";
+import { signed } from "../valueMode";
 
 
 function stats(cs: Catch[], start: number, end: number) {
@@ -17,7 +18,7 @@ function stats(cs: Catch[], start: number, end: number) {
 }
 
 type Row = {
-  id: string; start: number; end: number; maps: string[]; days: string; n: number; weight: number; gold: number | null;
+  id: string; start: number; end: number; maps: string[]; days: string; n: number; weight: number; gold: number | null; gn: number; gnet: number;
   crew: { pid: string; name: string; avatar?: string; color?: string; n?: number }[];
   shared: boolean; local?: SessionRecord; rec?: SessionRecord;
 };
@@ -53,8 +54,8 @@ export function Sessions({ s, current, now }: { s: State; current: Catch[]; now:
       const rec = s.sharedRecs[x.id];
       return {
         id: x.id, start: x.start, end: x.end, maps: x.maps, days: x.days ? (x.days[0] === x.days[1] ? `${x.days[0]}` : `${x.days[0]}–${x.days[1]}`) : "—",
-        n: x.n, weight: x.weight, gold: rec ? sumGold(rec.catches) : null, shared: true, rec,
-        crew: x.members.filter((m) => m.n > 0).sort((a, b) => b.n - a.n).map((m) => ({ ...m, color: rec?.crew.find((c) => c.pid === m.pid)?.color ?? s.members[m.pid]?.color })),
+        n: x.n, weight: x.weight, gold: rec ? sumGold(rec.catches) : null, shared: true, rec, gn: x.nGambles ?? 0, gnet: x.gambleNet ?? 0,
+        crew: x.members.filter((m) => m.n > 0 || (m.g ?? 0) > 0).sort((a, b) => b.n - a.n).map((m) => ({ ...m, color: rec?.crew.find((c) => c.pid === m.pid)?.color ?? s.members[m.pid]?.color })),
       };
     });
     for (const r of s.sessions) {
@@ -62,7 +63,7 @@ export function Sessions({ s, current, now }: { s: State; current: Catch[]; now:
       const st = stats(r.catches, r.start, r.end);
       const per = new Map<string, number>();
       r.catches.forEach((c) => per.set(c.pid, (per.get(c.pid) ?? 0) + 1));
-      out.push({ id: r.id, start: r.start, end: r.end, maps: r.maps, days: st.days, n: st.fish, weight: st.weight, gold: st.gold, shared: false, local: r, rec: r, crew: r.crew.map((c) => ({ ...c, n: per.get(c.pid) ?? 0 })) });
+      out.push({ id: r.id, start: r.start, end: r.end, maps: r.maps, days: st.days, n: st.fish, weight: st.weight, gold: st.gold, gn: r.gambles?.length ?? 0, gnet: gambleNet(r.gambles ?? []), shared: false, local: r, rec: r, crew: r.crew.map((c) => ({ ...c, n: per.get(c.pid) ?? 0 })) });
     }
     return out.sort((a, b) => b.start - a.start);
   }, [s.shared, s.sharedRecs, s.sessions, s.lobby?.id, s.members]);
@@ -106,7 +107,10 @@ export function Sessions({ s, current, now }: { s: State; current: Catch[]; now:
           const inc = s.includeIds.includes(r.id), cmpOn = s.compareId === r.id, viewing = s.viewId === r.id;
           const title = r.local?.title;
           return (
-            <div key={r.id} className={`srow${inc ? " inc" : ""}${cmpOn ? " cmp" : ""}${viewing ? " viewing" : ""}`}>
+            <div key={r.id} className={`srow${inc ? " inc" : ""}${cmpOn ? " cmp" : ""}${viewing ? " viewing" : ""}`} role="button" tabIndex={0}
+              title={viewing ? "Showing this session · click to go back to live" : "Click to view this session on the map, feed and stats"}
+              onClick={(e) => { if ((e.target as HTMLElement).closest("button,a,input")) return; void act(r.id, () => session.view(viewing ? null : r.id)); }}
+              onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); void act(r.id, () => session.view(viewing ? null : r.id)); } }}>
               <div className="stop">
                 <b>{title ?? dayLabel(r.start, now)}</b>
                 <span className="stime">{title ? `${dayLabel(r.start, now)} · ` : ""}{hm(r.start)} – {hm(r.end)}</span>
@@ -122,7 +126,7 @@ export function Sessions({ s, current, now }: { s: State; current: Catch[]; now:
                 ))}
               </div>
               <div className="sline">
-                <span><b>{r.n}</b> fish · {lb(r.weight)}{r.gold != null && <> · <span className="gold">≈{fmt(r.gold, 0)}g</span></>}</span>
+                <span><b>{r.n}</b> fish · {lb(r.weight)}{r.gold != null && <> · <span className="gold">≈{fmt(r.gold, 0)}g</span></>}{r.gn > 0 && <> · <span className={r.gnet >= 0 ? "up" : "down"} title={`${r.gn} gambles`}>{signed(r.gnet, 0)}g gambled</span></>}</span>
                 <span className="sbtns">
                   <button className={`tg${viewing ? " on" : ""}`} aria-pressed={viewing} disabled={busy === r.id} onClick={() => act(r.id, () => session.view(viewing ? null : r.id))} title="Show this session on the map, feed and stats instead of the live one">{viewing ? "Viewing" : "View"}</button>
                   <button className="tg" aria-pressed={cmpOn} disabled={busy === r.id} onClick={() => act(r.id, () => session.setCompare(cmpOn ? null : r.id))} title="Compare with the current session">Compare</button>

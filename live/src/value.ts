@@ -25,3 +25,6 @@ export const catchGold = (c: { fish: string; weight: number; mult?: number }) =>
   return b == null ? null : b * (c.mult ?? 1);
 };
 export const sumGold = (cs: { fish: string; weight: number; mult?: number }[]) => cs.reduce((a, c) => a + (catchGold(c) ?? 0), 0);
+
+/** gold won (or lost) at the trader's gamble: after minus before */
+export const gambleNet = (gs: { before: number; after: number }[]) => gs.reduce((a, g) => a + (g.after - g.before), 0);

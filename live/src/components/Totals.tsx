@@ -1,15 +1,20 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { FISH, tierLabel } from "../gameData";
-import type { Catch, Member } from "../session";
+import type { Catch, Gamble, Member } from "../session";
 import { duration, fmt, lb } from "../util";
-import { sumGold } from "../value";
+import { gambleNet, sumGold } from "../value";
+import { setValueMode, signed, useValueMode, VALUE_MODES } from "../valueMode";
 
 /** session stats on one line (shown in the map's tab row; scrolls sideways when it doesn't fit) */
-export function GroupTotals({ catches, members, start, now, label }: { catches: Catch[]; members: Record<string, Member>; start: number; now: number; label?: string }) {
+export function GroupTotals({ catches, gambles, members, start, now, label }: { catches: Catch[]; gambles: Gamble[]; members: Record<string, Member>; start: number; now: number; label?: string }) {
+  const mode = useValueMode();
   const t = useMemo(() => {
     const best = catches.reduce<Catch | null>((a, c) => (!a || c.weight > a.weight ? c : a), null);
-    return { gold: sumGold(catches), n: catches.length, w: catches.reduce((a, c) => a + c.weight, 0), species: new Set(catches.map((c) => c.fish)).size, best };
-  }, [catches]);
+    const won = gambles.filter((g) => g.after > g.before).length;
+    return { catchGold: sumGold(catches), gnet: gambleNet(gambles), gn: gambles.length, won, n: catches.length, w: catches.reduce((a, c) => a + c.weight, 0), species: new Set(catches.map((c) => c.fish)).size, best };
+  }, [catches, gambles]);
+  const shown = mode === "catches" ? t.catchGold : mode === "gambles" ? t.gnet : t.catchGold + t.gnet;
+  const next = VALUE_MODES[(VALUE_MODES.findIndex(([m]) => m === mode) + 1) % VALUE_MODES.length];
   // right-aligned: when it doesn't fit, keep the right end (session time) in view unless you've scrolled it yourself
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -26,7 +31,13 @@ export function GroupTotals({ catches, members, start, now, label }: { catches: 
       <span className="ss" title={t.best ? `${t.best.fish} · ${lb(t.best.weight)} by ${members[t.best.pid]?.name ?? "?"}` : undefined}>
         <b>{t.best ? `${t.best.fish} ${lb(t.best.weight)}` : "—"}</b><small>biggest{t.best ? ` · ${members[t.best.pid]?.name ?? "?"}` : ""}</small>
       </span>
-      <span className="ss" title="Trader gold before cooking, totem buffs and gambles, from the game's price curves"><b className="gold">≈{fmt(t.gold, 0)}</b><small>gold</small></span>
+      <button className="ss ssbtn" onClick={() => setValueMode(next[0])}
+        title={`Catches ≈${fmt(t.catchGold, 0)} · gambles ${signed(t.gnet, 0)} (${t.gn}) · total ≈${fmt(t.catchGold + t.gnet, 0)}
+Catch value is trader gold before cooking and totem buffs, from the game's price curves.
+Click to show ${next[1].toLowerCase()}.`}>
+        <b className={mode === "gambles" ? (t.gnet >= 0 ? "up" : "down") : "gold"}>{mode === "gambles" ? signed(shown, 0) : `≈${fmt(shown, 0)}`}</b><small>gold · {mode}</small>
+      </button>
+      {t.gn > 0 && <span className="ss" title={`${t.gn} gambles: ${t.won} won, ${t.gn - t.won} lost`}><b className={t.gnet >= 0 ? "up" : "down"}>{signed(t.gnet, 0)}</b><small>gambles ({t.won}/{t.gn})</small></span>}
       <span className="ss"><b>{t.n}</b><small>fish</small></span>
       <span className="ss"><b>{fmt(t.w, 0)}</b><small>lb</small></span>
       <span className="ss"><b>{t.species}</b><small>species</small></span>

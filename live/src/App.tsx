@@ -39,6 +39,14 @@ export function App() {
     }
     return viewRec ? { ...s.members, ...m } : { ...m, ...s.members };
   }, [included, viewRec, s.members, s.meId]);
+  // gambles at the trader, the same way: live session, or the viewed one, plus included sessions
+  const curGambles = useMemo(() => s.gambles.filter((g) => liveCrew.has(g.pid) && g.at >= s.sessionStart), [s.gambles, liveCrew, s.sessionStart]);
+  const gambles = useMemo(() => {
+    const base = viewRec ? (viewRec.gambles ?? []).map((g) => ({ ...g, sid: viewRec.id, fresh: undefined })) : curGambles;
+    if (!included.length) return base;
+    const have = new Set(base.map((g) => g.id));
+    return [...base, ...included.flatMap((r) => (r.gambles ?? []).filter((g) => !have.has(g.id)).map((g) => ({ ...g, sid: r.id, fresh: undefined })))].sort((a, b) => b.at - a.at);
+  }, [viewRec, curGambles, included]);
   const crewIds = useMemo(() => (viewRec ? new Set(viewRec.crew.map((c) => c.pid)) : liveCrew), [viewRec, liveCrew]);
 
   // maps visited this session, current map first
@@ -103,19 +111,19 @@ export function App() {
         <div className="stage">
           <div className="mapcol">
             <MapView key={map} map={map} catches={catches.filter((c) => mapId(c.map) === map)} members={members} now={now} focusId={focus} selected={sel}
-              insetLeft={feedOpen ? 370 : 0}
-              stats={<GroupTotals catches={sel ? catches.filter((c) => c.pid === sel) : catches} members={members} start={viewRec?.start ?? s.sessionStart} now={viewRec ? viewRec.end : now} label={`${sel ? `${members[sel]?.name} this session` : viewRec ? `Session of ${sessionWhen(viewRec.start, viewRec.end)}` : "Whole group this session"}${included.length ? ` + ${included.length} past` : ""}`} />}
-              overlay={<Feed catches={catches} members={members} now={now} selected={sel} onPick={pick} open={feedOpen} onToggle={toggleFeed} />}
+              insetLeft={feedOpen ? 420 : 0}
+              stats={<GroupTotals catches={sel ? catches.filter((c) => c.pid === sel) : catches} gambles={sel ? gambles.filter((g) => g.pid === sel) : gambles} members={members} start={viewRec?.start ?? s.sessionStart} now={viewRec ? viewRec.end : now} label={`${sel ? `${members[sel]?.name} this session` : viewRec ? `Session of ${sessionWhen(viewRec.start, viewRec.end)}` : "Whole group this session"}${included.length ? ` + ${included.length} past` : ""}`} />}
+              overlay={<Feed catches={catches} gambles={gambles} members={members} now={now} selected={sel} onPick={pick} open={feedOpen} onToggle={toggleFeed} />}
               tabs={(Object.keys(MAPS) as MapId[]).map((id) => ({ id, name: MAPS[id].name, color: MAPS[id].color, on: id === map, count: perMap.get(id) ?? 0, here: id === here, pick: () => setPicked(id) }))} />
           </div>
           <aside className="side">
             {/* playing now: players first. Not playing: past sessions first; viewing one shows its players */}
             {viewRec ? <>
-              <Crew s={s} catches={catches} now={now} selected={sel} onSelect={setSelected}
+              <Crew s={s} catches={catches} gambles={gambles} now={now} selected={sel} onSelect={setSelected}
                 past={{ members: viewRec.crew.map((c) => members[c.pid]).filter(Boolean), label: sessionWhen(viewRec.start, viewRec.end) }} />
               <Sessions s={s} current={current} now={now} />
             </> : liveNow || showPlayers ? <>
-              <Crew s={s} catches={catches} now={now} selected={sel} onSelect={setSelected} />
+              <Crew s={s} catches={catches} gambles={gambles} now={now} selected={sel} onSelect={setSelected} />
               <Sessions s={s} current={current} now={now} />
               {!liveNow && <button className="btn ghost sidetoggle" onClick={() => setShowPlayers(false)}>Hide players</button>}
             </> : <>

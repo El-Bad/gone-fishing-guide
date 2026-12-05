@@ -10,7 +10,7 @@ interface Env { ASSETS: Fetcher; DB: D1Database }
 
 const UPSTREAM = "https://gonefishing.gg/api/";
 const UA = "GONE Fishing session tracker (+https://github.com/El-Bad/gone-fishing-guide)";
-const ALLOW = /^(player\/|catch\/\d+$|liveview\/recent|seasons|challenges)/;
+const ALLOW = /^(player\/|catch\/\d+$|liveview\/recent|livegamble\/recent|seasons|challenges)/;
 
 /** seconds to cache each kind of response at the edge */
 function ttl(path: string): number {
@@ -24,6 +24,7 @@ export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === "/lobby" || url.pathname === "/sessions" || url.pathname === "/session") return handleLobby(req, env.DB, ctx); // shared lobbies (worker/lobby.ts)
+    if (url.pathname.startsWith("/gf-img/")) return fishImage(url, ctx);
     if (!url.pathname.startsWith("/gf-api/")) return env.ASSETS.fetch(req);
     if (req.method !== "GET") return new Response("GET only", { status: 405 });
 
@@ -35,7 +36,7 @@ export default {
     const upstream = UPSTREAM + path + (qs ? `?${qs}` : "");
 
     // live catch stream (server-sent events): pass straight through, never cached
-    if (path.startsWith("liveview/recent/stream")) {
+    if (path.startsWith("liveview/recent/stream") || path.startsWith("livegamble/recent/stream")) {
       const up = await fetch(upstream, { headers: { "User-Agent": UA, Accept: "text/event-stream" } });
       return new Response(up.body, { status: up.status, headers: { "Content-Type": up.headers.get("Content-Type") ?? "text/event-stream", "Cache-Control": "no-store" } });
     }
@@ -56,3 +57,26 @@ export default {
     return res;
   },
 };
+
+/**
+ * /gf-img/<File>.png?w=64|96|128: a fish picture from gonefishing.gg, resized by its own image service (a few KB
+ * of webp instead of a 0.5 MB png) and cached at the edge for a month.
+ */
+async function fishImage(url: URL, ctx: ExecutionContext): Promise<Response> {
+  const file = url.pathname.slice("/gf-img/".length);
+  const w = url.searchParams.get("w") ?? "128";
+  if (!/^[A-Za-z0-9]{2,40}\.png$/.test(file) || !["64", "96", "128"].includes(w)) return new Response("Not a fish image", { status: 404 });
+  const upstream = `https://gonefishing.gg/_next/image?url=${encodeURIComponent(`/images/Fish/${file}`)}&w=${w}&q=75`;
+  const cache = caches.default;
+  const key = new Request(upstream, { method: "GET" });
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const up = await fetch(upstream, { headers: { "User-Agent": UA, Accept: "image/webp,image/png" } });
+  const ok = up.ok && (up.headers.get("Content-Type") ?? "").startsWith("image/");
+  const res = new Response(ok ? up.body : null, { status: ok ? 200 : 404, headers: {
+    "Content-Type": ok ? up.headers.get("Content-Type")! : "text/plain",
+    "Cache-Control": ok ? "public, max-age=2592000, immutable" : "public, max-age=3600",
+  } });
+  ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}

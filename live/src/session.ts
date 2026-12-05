@@ -1,14 +1,16 @@
 import { useSyncExternalStore } from "react";
-import { api, cacheReady, type ApiLogCatch, type ApiPlayer, type CatchDetail, type StreamCatch } from "./api";
+import { api, cacheReady, type ApiGamble, type ApiLogCatch, type ApiPlayer, type CatchDetail, type StreamCatch, type StreamGamble } from "./api";
 import { evidence, sessionStartFrom, verdict, type Evidence, type Pt, type Verdict } from "./detect";
 import { kvGet, kvSet } from "./store";
-import { getLobby, getSession, getSessions, publishLobby, type CatchRow, type Extra, type SharedLobby, type SharedSession, type SharedSummary } from "./lobby";
+import { getLobby, getSession, getSessions, publishLobby, type CatchRow, type Extra, type GambleRow, type SharedLobby, type SharedSession, type SharedSummary } from "./lobby";
 
 export interface Catch {
   id: number; pid: string; fish: string; weight: number; map: string; day: number; bait: string | null; score: number | null; at: number;
   sid?: string; // set on catches shown from a past session
   x?: number; y?: number; depth?: number; mult?: number; line?: number; rod?: number; sinker?: number; fresh?: number;
 }
+/** a gamble at the trader: the fish's gold before and after */
+export interface Gamble { id: number; pid: string; fish: string; before: number; after: number; at: number; sid?: string; fresh?: number }
 export interface Member {
   pid: string; name: string; color: string; status: "me" | "crew" | "ignored"; auto?: boolean; shared?: boolean; // shared: added from the shared lobby
   avatar?: string; inGame?: boolean; lastActive?: string; upgrades?: { line: number; rod: number; sinker: number }; player?: ApiPlayer;
@@ -18,12 +20,12 @@ export interface Candidate { pid: string; name: string; ev: Evidence; verdict: V
 export interface SessionRecord {
   kind: "gone-fishing-session"; v: 1; id: string; start: number; end: number; savedAt: number; title?: string;
   shared?: boolean; // stored on the server (everyone in it can open it), not only in this browser
-  maps: string[]; crew: { pid: string; name: string; avatar?: string; color: string }[]; catches: Catch[];
+  maps: string[]; crew: { pid: string; name: string; avatar?: string; color: string }[]; catches: Catch[]; gambles?: Gamble[];
 }
 export interface Scan { running: boolean; done: number; total: number; sameSpot: number; checked: number; cached?: boolean }
 export interface State {
   meId: string; sessionStart: number; sessionMode: "auto" | "manual"; autoAdd: boolean;
-  catches: Catch[]; members: Record<string, Member>; candidates: Record<string, Candidate>;
+  catches: Catch[]; gambles: Gamble[]; members: Record<string, Member>; candidates: Record<string, Candidate>;
   status: "loading" | "live" | "reconnecting" | "error"; error?: string; restoredAt?: number; ratePerMin: number; myMap: string | null; myDay: number | null;
   scan: Scan;
   /** the shared lobby this session is part of (worker/lobby.ts) */
@@ -48,11 +50,14 @@ const fromStream = (c: StreamCatch): Catch => ({
   at: Date.parse(c.createdAt), line: c.linelevel, rod: c.rodlevel, sinker: c.sinkerlevel,
 });
 const pt = (c: Catch): Pt => ({ at: c.at, map: c.map, day: c.day });
+const fromApiGamble = (pid: string, g: ApiGamble): Gamble => ({ id: g.id, pid, fish: g.fish_type, before: +g.before_price, after: +g.after_price, at: Date.parse(g.created_at) });
+const fromStreamGamble = (g: StreamGamble): Gamble => ({ id: g.id, pid: String(g.profileId), fish: g.fishType, before: +g.beforePrice, after: +g.afterPrice, at: Date.parse(g.createdAt) });
 
 class SessionStore {
   state: State;
   private listeners = new Set<() => void>();
   private es: EventSource | null = null;
+  private gs: EventSource | null = null; // live gamble feed
   private mine = new Map<number, Pt>();                  // my catches (last ~12 h) for detection
   private others = new Map<string, { name: string; pts: Map<number, Pt> }>(); // non-crew players seen
   private verifying = new Set<string>();
@@ -73,6 +78,7 @@ class SessionStore {
   private lobbyExtras = new Map<number, Extra>(); // catch id -> position etc. published by any member
   private publishedExtras = new Set<number>();    // ids we've already sent
   private publishedCatches = new Set<number>();
+  private publishedGambles = new Set<number>();
   private lastPublish = 0;
   private publishT = 0;
   private joining = false;                         // adding members from the lobby: don't publish each one
@@ -89,7 +95,7 @@ class SessionStore {
     for (const c of saved?.candidates ?? []) candidates[c.pid] = { pid: c.pid, name: c.name, ev: { matches: 0, misses: 0, days: [], first: 0, last: 0 }, verdict: "no", verified: false, lastSeen: 0 };
     this.state = {
       meId, sessionStart: saved?.sessionMode === "manual" ? saved.sessionStart : 0, sessionMode: saved?.sessionMode ?? "auto",
-      autoAdd: saved?.autoAdd ?? true, catches: [], members, candidates, status: "loading", ratePerMin: 0, myMap: null, myDay: null,
+      autoAdd: saved?.autoAdd ?? true, catches: [], gambles: [], members, candidates, status: "loading", ratePerMin: 0, myMap: null, myDay: null,
       scan: { running: false, done: 0, total: 0, sameSpot: 0, checked: 0 },
       sessions: [], compareId: null, includeIds: [], lobby: null, shared: null, sharedRecs: {}, viewId: null,
     };
@@ -101,7 +107,7 @@ class SessionStore {
     this.state = { ...prev.state, scan: { ...prev.state.scan, running: false } };
     this.mine = prev.mine; this.others = prev.others; this.checked = prev.checked; this.ruledOut = prev.ruledOut;
     this.maxId = prev.maxId; this.scanHi = prev.scanHi; this.scanFor = prev.scanFor; this.rateAts = prev.rateAts;
-    this.lobbyExtras = prev.lobbyExtras; this.publishedExtras = prev.publishedExtras; this.publishedCatches = prev.publishedCatches; this.lastPublish = prev.lastPublish;
+    this.lobbyExtras = prev.lobbyExtras; this.publishedExtras = prev.publishedExtras; this.publishedCatches = prev.publishedCatches; this.publishedGambles = prev.publishedGambles; this.lastPublish = prev.lastPublish;
     this.adopted = prev.started;
     this.resumeScan = prev.state.scan.running;
   }
@@ -109,6 +115,7 @@ class SessionStore {
   /** stop the old instance's network activity (its data lives on in the new instance) */
   dispose() {
     this.es?.close(); this.es = null;
+    this.gs?.close(); this.gs = null;
     clearInterval(this.syncInterval);
     clearTimeout(this.publishT);
     for (const t of this.posTimers.values()) clearTimeout(t);
@@ -144,6 +151,7 @@ class SessionStore {
     void kvSet(this.snapKey(), {
       v: 1, savedAt: Date.now(), sessionStart: s.sessionStart, maxId: this.maxId,
       catches: s.catches.filter((c) => c.at >= keepFrom).map(({ fresh: _f, ...c }) => c),
+      gambles: s.gambles.filter((g) => g.at >= keepFrom).map(({ fresh: _f, ...g }) => g),
       mine: [...this.mine.entries()].filter(([, p]) => p.at > Date.now() - 12 * HOUR).map(([id, p]) => [id, p.at, p.map, p.day]),
       members: info, scan: { hi: this.scanHi, forStart: this.scanFor, total: s.scan.total, sameSpot: s.scan.sameSpot },
       ruledOut: [...this.ruledOut.entries()].filter(([, at]) => Date.now() - at < 30 * 60_000),
@@ -164,7 +172,7 @@ class SessionStore {
     const members = { ...this.state.members };
     for (const [pid, inf] of Object.entries(snap.members ?? {})) if (members[pid]) members[pid] = { ...members[pid], ...(inf as Partial<Member>) };
     this.set({
-      members, catches: (snap.catches ?? []).sort((a: Catch, b: Catch) => b.at - a.at), restoredAt: snap.savedAt,
+      members, catches: (snap.catches ?? []).sort((a: Catch, b: Catch) => b.at - a.at), gambles: (snap.gambles ?? []).sort((a: Gamble, b: Gamble) => b.at - a.at), restoredAt: snap.savedAt,
       sessionStart: this.state.sessionMode === "manual" ? this.state.sessionStart : snap.sessionStart,
       scan: { running: false, done: snap.scan?.total ?? 0, total: snap.scan?.total ?? 0, sameSpot: snap.scan?.sameSpot ?? 0, checked: this.checked.size, cached: true },
     });
@@ -176,7 +184,7 @@ class SessionStore {
   private applyLobby(l: SharedLobby | null) {
     if (!l || !l.members.some((m) => m.pid === this.state.meId)) return;
     if (this.state.lobby && this.state.lobby.id !== l.id) { // a different lobby (new session, or merged into another): send it everything
-      this.publishedCatches.clear(); this.publishedExtras.clear();
+      this.publishedCatches.clear(); this.publishedExtras.clear(); this.publishedGambles.clear();
       this.schedulePublish();
     }
     for (const [id, e] of Object.entries(l.extras ?? {})) this.lobbyExtras.set(Number(id), e);
@@ -233,18 +241,26 @@ class SessionStore {
       if (k < 500 && !this.publishedCatches.has(c.id)) { catches[c.id] = [c.pid, c.fish, c.weight, c.at, c.map, c.day, c.bait, c.score]; k++; }
       if (n < 500 && c.x != null && c.y != null && !this.publishedExtras.has(c.id)) { extras[c.id] = [c.x, c.y, c.depth ?? null, c.mult ?? null]; n++; }
     }
+    const gambles: Record<string, GambleRow> = {};
+    let gk = 0;
+    for (const g of s.gambles) {
+      if (gk >= 500 || g.at < s.sessionStart || g.sid || !crewIds.has(g.pid) || this.publishedGambles.has(g.id)) continue;
+      gambles[g.id] = [g.pid, g.fish, g.before, g.after, g.at];
+      gk++;
+    }
     const l = await publishLobby({
       player: s.meId, start: s.sessionStart, map: s.myMap, day: s.myDay,
       members: crew.map((m) => ({ pid: m.pid, name: m.name, ...(m.avatar ? { avatar: m.avatar } : {}) })),
       removed: Object.values(s.members).filter((m) => m.status === "ignored").map((m) => m.pid),
-      extras, catches,
+      extras, catches, gambles,
     });
     if (!l) return;
     const fresh = !s.lobby;
     this.applyLobby(l);
     Object.keys(extras).forEach((id) => this.publishedExtras.add(Number(id)));
     Object.keys(catches).forEach((id) => this.publishedCatches.add(Number(id)));
-    if (n >= 500 || k >= 500) this.schedulePublish(); // more to send
+    Object.keys(gambles).forEach((id) => this.publishedGambles.add(Number(id)));
+    if (n >= 500 || k >= 500 || gk >= 500) this.schedulePublish(); // more to send
     if (fresh) void this.loadShared();
   }
   /** periodic: publish this session, or (nothing to publish yet) check whether someone put us in a lobby */
@@ -280,13 +296,14 @@ class SessionStore {
         ...(e ? { x: e[0], y: e[1], depth: e[2] ?? undefined, mult: e[3] ?? undefined } : {}),
       };
     }).sort((a, b) => b.at - a.at);
+    const gambles: Gamble[] = Object.entries(r.gambles ?? {}).map(([id, [pid, fish, before, after, at]]) => ({ id: Number(id), pid, fish, before, after, at, sid: r.id })).sort((a, b) => b.at - a.at);
     const used = new Set<string>();
-    const crew = r.members.filter((m) => m.n > 0).map((m, i) => {
+    const crew = r.members.filter((m) => m.n > 0 || (m.g ?? 0) > 0).map((m, i) => {
       const color = m.pid === this.state.meId ? ME_COLOR : this.state.members[m.pid]?.color ?? COLORS.find((c) => !used.has(c)) ?? COLORS[i % COLORS.length];
       used.add(color);
       return { pid: m.pid, name: m.pid === this.state.meId ? this.state.members[m.pid]?.name ?? m.name : m.name, avatar: m.avatar, color };
     });
-    return { kind: "gone-fishing-session", v: 1, id: r.id, start: r.start, end: r.end, savedAt: Date.now(), shared: true, maps: r.maps, crew, catches };
+    return { kind: "gone-fishing-session", v: 1, id: r.id, start: r.start, end: r.end, savedAt: Date.now(), shared: true, maps: r.maps, crew, catches, gambles };
   }
   /** show a past session (local or stored) in place of the live one; null goes back to live */
   async view(id: string | null) {
@@ -335,6 +352,7 @@ class SessionStore {
     // session catches for me + saved crew
     await Promise.all(this.crewIds().map((pid) => this.backfill(pid)));
     this.applyRecent(meId, me.recentCatches);
+    for (const pid of this.crewIds()) void this.backfillGambles(pid);
     // seed detection from the last minute of global catches, then go live
     try { (await api.recentGlobal()).catches.forEach((c) => this.onCatch(c, false)); } catch { /* optional */ }
     for (const pid of Object.keys(this.state.candidates)) this.verify(pid);
@@ -356,6 +374,32 @@ class SessionStore {
     });
     es.onopen = () => { this.set({ status: "live", error: undefined }); if (hadError) { hadError = false; this.sync(); } };
     es.onerror = () => { hadError = true; this.set({ status: "reconnecting" }); };
+    // gambles at the trader: their own live feed
+    this.gs?.close();
+    const gs = api.gambleStream();
+    this.gs = gs;
+    gs.addEventListener("gamble", (ev) => {
+      try { const d = JSON.parse((ev as MessageEvent).data); if (d.gamble) this.onGamble(fromStreamGamble(d.gamble), true); } catch { /* ignore bad frame */ }
+    });
+  }
+  private onGamble(g: Gamble, live: boolean) {
+    if (!this.isCrew(g.pid) || !(g.at >= this.state.sessionStart)) return;
+    if (live) g.fresh = Date.now();
+    this.addGambles([g]);
+  }
+  private addGambles(list: Gamble[]) {
+    const have = new Set(this.state.gambles.map((g) => g.id));
+    const add = list.filter((g) => !have.has(g.id));
+    if (!add.length) return;
+    this.set({ gambles: [...this.state.gambles, ...add].sort((a, b) => b.at - a.at) });
+    this.schedulePublish();
+  }
+  /** a player's gambles this session (their history; the live feed covers new ones) */
+  private async backfillGambles(pid: string) {
+    try {
+      const list = await api.gambles(pid);
+      this.addGambles(list.map((g) => fromApiGamble(pid, g)).filter((g) => g.at >= this.state.sessionStart));
+    } catch { /* best-effort */ }
   }
   /** periodic catch-up: anything the stream missed, plus fresh positions and in-game status */
   private async sync() {
@@ -367,6 +411,7 @@ class SessionStore {
         if (pid === this.state.meId) page.catches.forEach((c) => this.mine.set(c.id, pt(fromLog(pid, c))));
       } catch { /* try again next round */ }
       this.queuePositions(pid, 0);
+      void this.backfillGambles(pid);
     }
     this.updateMyState();
   }
@@ -602,6 +647,7 @@ class SessionStore {
     this.others.delete(pid);
     this.persist();
     this.backfill(pid);
+    void this.backfillGambles(pid);
     this.schedulePublish(true);
   }
   ignore(pid: string) {
@@ -611,7 +657,7 @@ class SessionStore {
     void _gone;
     this.set({
       members: { ...this.state.members, [pid]: { pid, name, color: m?.color ?? "#888", status: "ignored" } },
-      candidates, catches: this.state.catches.filter((c) => c.pid !== pid),
+      candidates, catches: this.state.catches.filter((c) => c.pid !== pid), gambles: this.state.gambles.filter((g) => g.pid !== pid),
     });
     this.persist();
     this.schedulePublish(true); // tell the shared lobby too
@@ -645,13 +691,14 @@ class SessionStore {
     const crew = Object.values(this.state.members).filter((m) => m.status !== "ignored");
     const ids = new Set(crew.map((m) => m.pid));
     const catches = this.state.catches.filter((c) => ids.has(c.pid) && c.at >= start && c.at < until && !c.sid).map(({ fresh: _f, ...c }) => c);
+    const gambles = this.state.gambles.filter((g) => ids.has(g.pid) && g.at >= start && g.at < until && !g.sid).map(({ fresh: _f, ...g }) => g);
     if (!catches.length) return null;
     const rec: SessionRecord = {
       kind: "gone-fishing-session", v: 1, id: String(start), start, end: Math.max(...catches.map((c) => c.at)), savedAt: Date.now(),
       title: title ?? this.state.sessions.find((r) => r.id === String(start))?.title,
       maps: [...new Set(catches.map((c) => c.map))],
       crew: crew.filter((m) => catches.some((c) => c.pid === m.pid)).map((m) => ({ pid: m.pid, name: m.name, avatar: m.avatar, color: m.color })),
-      catches,
+      catches, gambles,
     };
     await this.storeSessions([...this.state.sessions.filter((r) => r.id !== rec.id), rec]);
     return rec;
@@ -680,9 +727,10 @@ class SessionStore {
   async newSession(mode: "manual" | "auto") {
     await this.archive(); // keep the session that's ending
     const at = mode === "manual" ? Date.now() : sessionStartFrom([...this.mine.values()].map((p) => p.at)) ?? Date.now();
-    this.set({ sessionMode: mode, sessionStart: mode === "manual" ? at : at - 60_000, catches: [] });
+    this.set({ sessionMode: mode, sessionStart: mode === "manual" ? at : at - 60_000, catches: [], gambles: [] });
     this.persist();
-    Promise.all(this.crewIds().map((pid) => this.backfill(pid))).then(() => { this.scanHistory(); this.schedulePublish(true); void this.loadShared(); });
+    Promise.all(this.crewIds().map((pid) => this.backfill(pid))).then(() => {
+      for (const pid of this.crewIds()) void this.backfillGambles(pid); this.scanHistory(); this.schedulePublish(true); void this.loadShared(); });
   }
   /** switch to another player's session (keeps a shareable ?player= link) */
   setMe(pid: string) {

@@ -14,11 +14,13 @@ export interface LobbyMember { pid: string; name: string; avatar?: string; seen:
 export type Extra = [number, number, number | null, number | null];
 /** a catch as published: [player, fish, weight lb, caught at (ms), map, in-game day, bait, bait score] */
 export type CatchRow = [string, string, number, number, string, number, string | null, number | null];
-export interface LobbyData { members: Record<string, LobbyMember>; removed: Record<string, number>; extras: Record<string, Extra>; catches?: Record<string, CatchRow> }
+/** a gamble as published: [player, fish, gold before, gold after, at (ms)] */
+export type GambleRow = [string, string, number, number, number];
+export interface LobbyData { members: Record<string, LobbyMember>; removed: Record<string, number>; extras: Record<string, Extra>; catches?: Record<string, CatchRow>; gambles?: Record<string, GambleRow> }
 export interface Lobby { id: string; start: number; map: string | null; day: number | null; updated: number; data: LobbyData }
 export interface Publish {
   player: string; start: number; map: string | null; day: number | null;
-  members: { pid: string; name: string; avatar?: string }[]; removed: string[]; extras: Record<string, Extra>; catches: Record<string, CatchRow>;
+  members: { pid: string; name: string; avatar?: string }[]; removed: string[]; extras: Record<string, Extra>; catches: Record<string, CatchRow>; gambles: Record<string, GambleRow>;
 }
 
 export const LIVE_MS = 45 * 60_000;        // a lobby is "live" while someone published in the last 45 min (= the app's session break)
@@ -68,8 +70,19 @@ export function validate(body: unknown, now: number): Publish | string {
     if (!f || !m) continue;
     catches[id] = [String(pid), f, w, at, m, finite(day) && day >= 0 && day < 10000 ? Math.floor(day) : 0, str(bait, 40) || null, finite(score) ? score : null];
   }
+  const gambles: Record<string, GambleRow> = {};
+  const gs = b.gambles && typeof b.gambles === "object" ? Object.entries(b.gambles as Record<string, unknown>) : [];
+  if (gs.length > 600) return "too many gambles";
+  const gold = (n: unknown): n is number => finite(n) && n >= 0 && n < 1e7;
+  for (const [id, v] of gs) {
+    if (!/^\d{1,12}$/.test(id) || !Array.isArray(v)) continue;
+    const [pid, fish, before, after, at] = v as unknown[];
+    if (!ids.has(String(pid)) || !gold(before) || !gold(after) || !finite(at) || at < b.start - 2 * 3_600_000 || at > now + 5 * 60_000) continue;
+    const f = str(fish, 40);
+    if (f) gambles[id] = [String(pid), f, before, after, at];
+  }
   return {
-    player, start: b.start, members, removed, extras, catches,
+    player, start: b.start, members, removed, extras, catches, gambles,
     map: str(b.map, 40) || null, day: finite(b.day) && b.day >= 0 && b.day < 10000 ? Math.floor(b.day) : null,
   };
 }
@@ -77,7 +90,7 @@ export function validate(body: unknown, now: number): Publish | string {
 /** fold one publish into the lobby it belongs to (or start a new one) */
 export function merge(existing: Lobby | null, p: Publish, now: number, newId: () => string): Lobby {
   const l: Lobby = existing
-    ? { ...existing, data: { members: { ...existing.data.members }, removed: { ...existing.data.removed }, extras: { ...existing.data.extras }, catches: { ...existing.data.catches } } }
+    ? { ...existing, data: { members: { ...existing.data.members }, removed: { ...existing.data.removed }, extras: { ...existing.data.extras }, catches: { ...existing.data.catches }, gambles: { ...existing.data.gambles } } }
     : { id: newId(), start: p.start, map: null, day: null, updated: now, data: { members: {}, removed: {}, extras: {} } };
   l.start = Math.min(l.start, p.start);
   if (p.map) l.map = p.map;
@@ -92,6 +105,8 @@ export function merge(existing: Lobby | null, p: Publish, now: number, newId: ()
   for (const [pid, at] of Object.entries(l.data.removed)) if (now - at > 2 * REMOVED_MS) delete l.data.removed[pid];
   Object.assign(l.data.extras, p.extras);
   l.data.catches = { ...l.data.catches, ...p.catches };
+  l.data.gambles = { ...l.data.gambles, ...p.gambles };
+  cap(l.data.gambles, MAX_CATCHES);
   cap(l.data.extras, MAX_EXTRAS);
   cap(l.data.catches, MAX_CATCHES);
   l.updated = now;
@@ -117,7 +132,7 @@ export function absorb(into: Lobby, other: Lobby): Lobby {
   for (const pid of Object.keys(into.data.removed)) delete members[pid];
   const l: Lobby = {
     ...into, start: Math.min(into.start, other.start),
-    data: { members, removed: into.data.removed, extras: { ...other.data.extras, ...into.data.extras }, catches: { ...other.data.catches, ...into.data.catches } },
+    data: { members, removed: into.data.removed, extras: { ...other.data.extras, ...into.data.extras }, catches: { ...other.data.catches, ...into.data.catches }, gambles: { ...other.data.gambles, ...into.data.gambles } },
   };
   cap(l.data.extras, MAX_EXTRAS);
   cap(l.data.catches!, MAX_CATCHES);
@@ -126,6 +141,7 @@ export function absorb(into: Lobby, other: Lobby): Lobby {
 
 /** catches by current members only (someone removed from the lobby takes their catches with them) */
 const memberCatches = (l: Lobby) => Object.entries(l.data.catches ?? {}).filter(([, c]) => l.data.members[c[0]]);
+const memberGambles = (l: Lobby) => Object.entries(l.data.gambles ?? {}).filter(([, g]) => l.data.members[g[0]]);
 
 /** the row the session list shows: when it ran (first to last catch), who caught what, where */
 export function summary(l: Lobby) {
@@ -141,11 +157,21 @@ export function summary(l: Lobby) {
     maps.set(c[4], (maps.get(c[4]) ?? 0) + 1);
     if (c[5]) { dmin = Math.min(dmin, c[5]); dmax = Math.max(dmax, c[5]); }
   }
+  const gper: Record<string, { n: number; net: number }> = {};
+  let gn = 0, gnet = 0;
+  for (const [, g] of memberGambles(l)) {
+    const d = g[3] - g[2];
+    (gper[g[0]] ??= { n: 0, net: 0 }).n++;
+    gper[g[0]].net += d;
+    gn++; gnet += d;
+  }
+  const r1 = (n: number) => Math.round(n * 10) / 10;
   return {
     id: l.id, start: cs.length ? start : l.start, end: cs.length ? end : l.start, n: cs.length, weight: Math.round(w * 10) / 10,
     maps: [...maps.entries()].sort((a, b) => b[1] - a[1]).map(([m]) => m),
     days: dmax ? [dmin, dmax] : null,
-    members: Object.values(l.data.members).map(({ pid, name, avatar }) => ({ pid, name, ...(avatar ? { avatar } : {}), n: per[pid]?.n ?? 0, w: Math.round((per[pid]?.w ?? 0) * 10) / 10 })),
+    nGambles: gn, gambleNet: r1(gnet),
+    members: Object.values(l.data.members).map(({ pid, name, avatar }) => ({ pid, name, ...(avatar ? { avatar } : {}), n: per[pid]?.n ?? 0, w: r1(per[pid]?.w ?? 0), g: gper[pid]?.n ?? 0, gnet: r1(gper[pid]?.net ?? 0) })),
   };
 }
 export type Summary = ReturnType<typeof summary>;
@@ -157,7 +183,7 @@ export const view = (l: Lobby, withExtras: boolean) => ({
   ...(withExtras ? { extras: l.data.extras } : {}),
 });
 /** a whole stored session: its summary plus every catch and position */
-export const full = (l: Lobby) => ({ ...summary(l), extras: l.data.extras, catches: Object.fromEntries(memberCatches(l)) });
+export const full = (l: Lobby) => ({ ...summary(l), extras: l.data.extras, catches: Object.fromEntries(memberCatches(l)), gambles: Object.fromEntries(memberGambles(l)) });
 
 // ---------------------------------------------------------------- D1 storage
 

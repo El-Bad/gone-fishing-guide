@@ -1,6 +1,7 @@
 // Client for the Worker's shared lobbies (worker/lobby.ts): who is playing together, the session start, and
 // catch positions, so every member's app shows the same crew and history straight away.
 export type Extra = [x: number, y: number, depth: number | null, mult: number | null];
+export type GambleRow = [pid: string, fish: string, before: number, after: number, at: number];
 export type CatchRow = [pid: string, fish: string, weight: number, at: number, map: string, day: number, bait: string | null, score: number | null];
 export interface SharedLobby {
   id: string; start: number; map: string | null; day: number | null; updated: number;
@@ -9,14 +10,15 @@ export interface SharedLobby {
 }
 export interface LobbyPublish {
   player: string; start: number; map: string | null; day: number | null;
-  members: { pid: string; name: string; avatar?: string }[]; removed: string[]; extras: Record<string, Extra>; catches: Record<string, CatchRow>;
+  members: { pid: string; name: string; avatar?: string }[]; removed: string[]; extras: Record<string, Extra>; catches: Record<string, CatchRow>; gambles: Record<string, GambleRow>;
 }
 /** a stored session as the list shows it (worker/lobby.ts summary) */
 export interface SharedSummary {
   id: string; start: number; end: number; n: number; weight: number; maps: string[]; days: [number, number] | null;
-  members: { pid: string; name: string; avatar?: string; n: number; w: number }[];
+  nGambles?: number; gambleNet?: number;
+  members: { pid: string; name: string; avatar?: string; n: number; w: number; g?: number; gnet?: number }[];
 }
-export interface SharedSession extends SharedSummary { extras: Record<string, Extra>; catches: Record<string, CatchRow> }
+export interface SharedSession extends SharedSummary { extras: Record<string, Extra>; catches: Record<string, CatchRow>; gambles?: Record<string, GambleRow> }
 
 async function call(init?: RequestInit, query = ""): Promise<SharedLobby | null> {
   try {

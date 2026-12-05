@@ -4,7 +4,7 @@ import { absorb, continues, isLive, full, merge, summary, validate, view, type P
 const now = 1_800_000_000_000;
 const pub = (over: Partial<Publish> = {}): Publish => ({
   player: "1", start: now - 3_600_000, map: "The Jungle", day: 7,
-  members: [{ pid: "1", name: "Me" }, { pid: "2", name: "Friend" }], removed: [], extras: {}, catches: {}, ...over,
+  members: [{ pid: "1", name: "Me" }, { pid: "2", name: "Friend" }], removed: [], extras: {}, catches: {}, gambles: {}, ...over,
 });
 
 describe("validate", () => {
@@ -104,5 +104,18 @@ describe("liveness", () => {
     const m = merge(l, pub({ start: now - 3 * 3_600_000, catches: { "2": ["2", "Carp", 3, now - 60_000, "The Lake", 1, null, null] } }), now, () => "L");
     expect(isLive(m, now)).toBe(true);
     expect(isLive(merge(null, pub({ start: now - 10 * 60_000 }), now, () => "N"), now)).toBe(true); // a crew that hasn't caught anything yet
+  });
+});
+
+describe("gambles", () => {
+  it("are validated, kept across merges and summed per player", () => {
+    const p = validate({ ...pub(), gambles: { "5": ["2", "Perch", 4, 1, now - 1000], "6": ["9", "Perch", 4, 1, now - 1000], "7": ["1", "Burbot", 10, 30, now - 2000] } }, now) as Publish;
+    expect(Object.keys(p.gambles).sort()).toEqual(["5", "7"]);
+    let l = merge(null, p, now, () => "L");
+    l = merge(l, pub({ gambles: { "8": ["1", "Carp", 5, 6, now - 500] } }), now + 1, () => "X");
+    const sm = summary(l);
+    expect([sm.nGambles, sm.gambleNet]).toEqual([3, 18]);
+    expect(sm.members.find((m) => m.pid === "1")).toMatchObject({ g: 2, gnet: 21 });
+    expect(Object.keys(full(l).gambles).sort()).toEqual(["5", "7", "8"]);
   });
 });

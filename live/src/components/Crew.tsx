@@ -5,29 +5,33 @@ const SORTS: [SortKey, string][] = [["fish", "Fish"], ["weight", "Weight"], ["va
 import { describe } from "../detect";
 import { FISH } from "../gameData";
 import { usePlayerSearch } from "../usePlayerSearch";
-import { session, type Catch, type Member, type State } from "../session";
+import { setValueMode, signed, useValueMode, valueOf, VALUE_MODES, type ValueMode } from "../valueMode";
+import { session, type Catch, type Gamble, type Member, type State } from "../session";
 import { ago, clock, fmt, lb } from "../util";
-import { sumGold } from "../value";
+import { gambleNet, sumGold } from "../value";
 
 interface Props {
-  s: State; catches: Catch[]; now: number; selected: string | null; onSelect: (pid: string | null) => void;
+  s: State; catches: Catch[]; gambles: Gamble[]; now: number; selected: string | null; onSelect: (pid: string | null) => void;
   /** a past session being viewed: just its players, no live detection */
   past?: { members: Member[]; label: string };
 }
 
 /** Who's playing + per-player stats, one card per crew member. */
-export function Crew({ s, catches, now, selected, onSelect, past }: Props) {
+export function Crew({ s, catches, gambles, now, selected, onSelect, past }: Props) {
+  const vmode = useValueMode();
   const members = Object.values(s.members);
   const crew = past ? past.members : members.filter((m) => m.status !== "ignored");
   const ignored = members.filter((m) => m.status === "ignored");
   const cands = Object.values(s.candidates).filter((c) => c.verdict !== "no").sort((a, b) => b.ev.matches - a.ev.matches);
   const byPid = new Map<string, Catch[]>();
   catches.forEach((c) => byPid.set(c.pid, [...(byPid.get(c.pid) ?? []), c]));
+  const gByPid = new Map<string, Gamble[]>();
+  gambles.forEach((g) => gByPid.set(g.pid, [...(gByPid.get(g.pid) ?? []), g]));
   const [sort, setSort] = useState<SortKey>(() => (localStorage.getItem("gfl-sort") as SortKey) || "value");
   const setSortSaved = (k: SortKey) => { setSort(k); localStorage.setItem("gfl-sort", k); };
-  const metric = (cs: Catch[]) => (sort === "fish" ? cs.length : sort === "weight" ? cs.reduce((a, c) => a + c.weight, 0) : sumGold(cs));
-  const rows = crew.map((m) => ({ m, cs: byPid.get(m.pid) ?? [] })).map((r) => ({ ...r, v: metric(r.cs) })).sort((a, b) => b.v - a.v);
-  const total = Math.max(1e-9, rows.reduce((a, r) => a + r.v, 0));
+  const metric = (cs: Catch[], gs: Gamble[]) => (sort === "fish" ? cs.length : sort === "weight" ? cs.reduce((a, c) => a + c.weight, 0) : valueOf(cs, gs, vmode));
+  const rows = crew.map((m) => ({ m, cs: byPid.get(m.pid) ?? [], gs: gByPid.get(m.pid) ?? [] })).map((r) => ({ ...r, v: metric(r.cs, r.gs) })).sort((a, b) => b.v - a.v);
+  const total = Math.max(1e-9, rows.reduce((a, r) => a + Math.max(0, r.v), 0));
 
   return (
     <div className="panel crewpanel">
@@ -37,9 +41,17 @@ export function Crew({ s, catches, now, selected, onSelect, past }: Props) {
           {SORTS.map(([k, l]) => <button key={k} aria-pressed={sort === k} onClick={() => setSortSaved(k)}>{l}</button>)}
         </div>
       </div>
+      {sort === "value" && (
+        <div className="vmode">
+          <span className="eyebrow">Value counts</span>
+          <div className="seg sm" role="group" aria-label="Which gold counts">
+            {VALUE_MODES.map(([k, l]) => <button key={k} aria-pressed={vmode === k} onClick={() => setValueMode(k)} title={k === "total" ? "Catch value plus gamble results" : k === "catches" ? "Catch value only" : "Gold won or lost gambling"}>{l}</button>)}
+          </div>
+        </div>
+      )}
       {selected && <button className="link showall" onClick={() => onSelect(null)}>show everyone</button>}
       <div className="crew">
-        {rows.map(({ m, cs, v }, i) => <PlayerCard key={m.pid} past={!!past} rank={i + 1} sort={sort} share={v / total} m={m} cs={cs} now={now} selected={selected === m.pid} dim={!!selected && selected !== m.pid} onClick={() => onSelect(selected === m.pid ? null : m.pid)} />)}
+        {rows.map(({ m, cs, gs, v }, i) => <PlayerCard key={m.pid} past={!!past} rank={i + 1} sort={sort} vmode={vmode} v={v} gs={gs} share={Math.max(0, v) / total} m={m} cs={cs} now={now} selected={selected === m.pid} dim={!!selected && selected !== m.pid} onClick={() => onSelect(selected === m.pid ? null : m.pid)} />)}
       </div>
       {!past && <Live s={s} now={now} crew={crew} cands={cands} ignored={ignored} />}
     </div>
@@ -93,8 +105,9 @@ function Live({ s, now, crew, cands, ignored }: { s: State; now: number; crew: M
   );
 }
 
-function PlayerCard({ m, cs, rank, sort, share, now, selected, dim, onClick, past }: { m: Member; cs: Catch[]; rank: number; sort: SortKey; share: number; now: number; selected: boolean; dim: boolean; onClick: () => void; past?: boolean }) {
+function PlayerCard({ m, cs, gs, rank, sort, vmode, v, share, now, selected, dim, onClick, past }: { m: Member; cs: Catch[]; gs: Gamble[]; rank: number; sort: SortKey; vmode: ValueMode; v: number; share: number; now: number; selected: boolean; dim: boolean; onClick: () => void; past?: boolean }) {
   const gold = sumGold(cs);
+  const gnet = gambleNet(gs), gwon = gs.filter((g) => g.after > g.before).length;
   const playing = m.inGame || (m.lastActive != null && now - Date.parse(m.lastActive) < 10 * 60_000);
   const weight = cs.reduce((a, c) => a + c.weight, 0);
   const best = cs.reduce<Catch | null>((a, c) => (!a || c.weight > a.weight ? c : a), null);
@@ -122,8 +135,8 @@ function PlayerCard({ m, cs, rank, sort, share, now, selected, dim, onClick, pas
           </div>}
         </div>
         <div className="num">
-          <b>{sort === "fish" ? cs.length : sort === "weight" ? fmt(cs.reduce((a, c) => a + c.weight, 0), 0) : `≈${fmt(gold, 0)}`}</b>
-          <small>{sort === "fish" ? "fish" : sort === "weight" ? "lb" : "gold"} · #{rank}</small>
+          <b className={sort === "value" && vmode === "gambles" ? (v >= 0 ? "up" : "down") : undefined}>{sort === "fish" ? cs.length : sort === "weight" ? fmt(v, 0) : vmode === "gambles" ? signed(v, 0) : `≈${fmt(v, 0)}`}</b>
+          <small>{sort === "fish" ? "fish" : sort === "weight" ? "lb" : vmode === "total" ? "gold" : vmode === "catches" ? "catch gold" : "gambled"} · #{rank}</small>
         </div>
         {m.status !== "me" && !past && <button className="x" title="Not in my lobby: stop tracking" onClick={(e) => { e.stopPropagation(); session.ignore(m.pid); }}>×</button>}
       </div>
@@ -131,7 +144,9 @@ function PlayerCard({ m, cs, rank, sort, share, now, selected, dim, onClick, pas
       <dl className="pstats">
         <div><dt>Fish</dt><dd>{cs.length}</dd></div>
         <div><dt>Weight</dt><dd>{lb(weight)}</dd></div>
-        <div title="Trader gold before cooking, totem buffs and gambles"><dt>Value</dt><dd className="gold">≈{fmt(gold, 0)}g</dd></div>
+        <div title="Trader gold for the catches, before cooking, totem buffs and gambles"><dt>Catches</dt><dd className="gold">≈{fmt(gold, 0)}g</dd></div>
+        <div title={gs.length ? `${gs.length} gambles: ${gwon} won, ${gs.length - gwon} lost` : "No gambles this session"}><dt>Gambles</dt><dd className={gs.length ? (gnet >= 0 ? "up" : "down") : undefined}>{gs.length ? `${signed(gnet, 0)}g (${gwon}/${gs.length})` : "—"}</dd></div>
+        <div title="Catch value plus gamble results"><dt>Total</dt><dd className="gold">≈{fmt(gold + gnet, 0)}g</dd></div>
         <div><dt>Species</dt><dd>{species}{big ? <span className="gold"> · {big}★</span> : ""}</dd></div>
         <div className="wide"><dt>Biggest</dt><dd>{best ? `${best.fish} · ${lb(best.weight)}` : "—"}</dd></div>
         <div><dt>Top bait</dt><dd>{topBait ? `${topBait[0]} ×${topBait[1]}` : "—"}</dd></div>
