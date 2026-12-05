@@ -23,7 +23,7 @@ function ttl(path: string): number {
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
-    if (url.pathname === "/lobby") return handleLobby(req, env.DB, ctx); // shared lobbies (worker/lobby.ts)
+    if (url.pathname === "/lobby" || url.pathname === "/sessions" || url.pathname === "/session") return handleLobby(req, env.DB, ctx); // shared lobbies (worker/lobby.ts)
     if (!url.pathname.startsWith("/gf-api/")) return env.ASSETS.fetch(req);
     if (req.method !== "GET") return new Response("GET only", { status: 405 });
 

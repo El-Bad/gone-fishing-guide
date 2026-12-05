@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { merge, validate, view, type Publish } from "./lobby";
+import { absorb, continues, isLive, full, merge, summary, validate, view, type Publish } from "./lobby";
 
 const now = 1_800_000_000_000;
 const pub = (over: Partial<Publish> = {}): Publish => ({
   player: "1", start: now - 3_600_000, map: "The Jungle", day: 7,
-  members: [{ pid: "1", name: "Me" }, { pid: "2", name: "Friend" }], removed: [], extras: {}, ...over,
+  members: [{ pid: "1", name: "Me" }, { pid: "2", name: "Friend" }], removed: [], extras: {}, catches: {}, ...over,
 });
 
 describe("validate", () => {
@@ -62,5 +62,47 @@ describe("merge", () => {
     const v = view(merge(null, pub(), now, () => "L"), false);
     expect(v.members).toEqual([{ pid: "1", name: "Me" }, { pid: "2", name: "Friend" }]);
     expect("extras" in v).toBe(false);
+  });
+});
+
+describe("stored sessions", () => {
+  const c = (pid: string, at: number, w = 10, map = "The Jungle", day = 7) => [pid, "Catfish", w, at, map, day, "Worm", 30] as const;
+  it("validate keeps member catches in the session window only", () => {
+    const p = validate({ ...pub(), catches: { "1": c("1", now - 1000), "2": c("9", now - 1000), "3": c("2", now - 5 * 3_600_000), "4": ["1", "", 1, now, "x", 1] } }, now) as Publish;
+    expect(Object.keys(p.catches)).toEqual(["1"]);
+  });
+  it("summary: first to last catch, per player, removed players' catches dropped", () => {
+    let l = merge(null, pub({ catches: { "1": [...c("1", now - 3_000_000, 5)], "2": [...c("2", now - 600_000, 20, "The Lake", 8)] } }), now, () => "L");
+    let sm = summary(l);
+    expect([sm.start, sm.end, sm.n, sm.weight, sm.days]).toEqual([now - 3_000_000, now - 600_000, 2, 25, [7, 8]]);
+    expect(sm.members.find((m) => m.pid === "2")).toMatchObject({ n: 1, w: 20 });
+    l = merge(l, pub({ removed: ["2"], members: [{ pid: "1", name: "Me" }] }), now + 1, () => "X");
+    sm = summary(l);
+    expect(sm.n).toBe(1); // and the earlier publish's catches survived the merge
+    expect(Object.keys(full(l).catches)).toEqual(["1"]);
+  });
+  it("a publish after a long break is a new session", () => {
+    const l = merge(null, pub({ start: now - 2.5 * 3_600_000, catches: { "1": [...c("1", now - 2 * 3_600_000)] } }), now, () => "L");
+    expect(continues(l, pub({ start: now - 2 * 3_600_000 }))).toBe(true);
+    expect(continues(l, pub({ start: now - 3_600_000 }))).toBe(false);
+  });
+  it("absorbs a partial lobby of the same crew", () => {
+    const a = merge(null, pub({ members: [{ pid: "1", name: "Me" }], catches: { "1": [...c("1", now - 1000)] } }), now, () => "A");
+    const b = merge(null, pub({ player: "2", start: now - 7_200_000, members: [{ pid: "2", name: "Friend" }], catches: { "2": [...c("2", now - 2000)] } }), now, () => "B");
+    const m = absorb(a, b);
+    expect(m.id).toBe("A");
+    expect(m.start).toBe(now - 7_200_000);
+    expect(Object.keys(m.data.members).sort()).toEqual(["1", "2"]);
+    expect(Object.keys(m.data.catches!).sort()).toEqual(["1", "2"]);
+  });
+});
+
+describe("liveness", () => {
+  it("needs a recent catch, not just a recent publish", () => {
+    const l = merge(null, pub({ start: now - 3 * 3_600_000, catches: { "1": ["1", "Carp", 3, now - 2 * 3_600_000, "The Lake", 1, null, null] } }), now, () => "L");
+    expect(isLive(l, now)).toBe(false);
+    const m = merge(l, pub({ start: now - 3 * 3_600_000, catches: { "2": ["2", "Carp", 3, now - 60_000, "The Lake", 1, null, null] } }), now, () => "L");
+    expect(isLive(m, now)).toBe(true);
+    expect(isLive(merge(null, pub({ start: now - 10 * 60_000 }), now, () => "N"), now)).toBe(true); // a crew that hasn't caught anything yet
   });
 });

@@ -8,7 +8,7 @@ import { PlayerPicker } from "./components/PlayerPicker";
 import { Sessions } from "./components/Sessions";
 import { MapView } from "./components/MapView";
 import { GroupTotals, SpeciesTable } from "./components/Totals";
-import { clock, useNow } from "./util";
+import { clock, sessionWhen, useNow } from "./util";
 
 export function App() {
   const s = useSession();
@@ -16,21 +16,30 @@ export function App() {
   useEffect(() => session.start(), []);
   const [picking, setPicking] = useState(false);
 
-  const crewIds = useMemo(() => new Set(Object.values(s.members).filter((m) => m.status !== "ignored").map((m) => m.pid)), [s.members]);
-  const current = useMemo(() => s.catches.filter((c) => crewIds.has(c.pid) && c.at >= s.sessionStart), [s.catches, crewIds, s.sessionStart]);
+  const liveCrew = useMemo(() => new Set(Object.values(s.members).filter((m) => m.status !== "ignored").map((m) => m.pid)), [s.members]);
+  const current = useMemo(() => s.catches.filter((c) => liveCrew.has(c.pid) && c.at >= s.sessionStart), [s.catches, liveCrew, s.sessionStart]);
+  // past sessions: kept in this browser, or stored on the server (opened on demand)
+  const allRecs = useMemo(() => [...s.sessions, ...Object.values(s.sharedRecs)], [s.sessions, s.sharedRecs]);
+  // "View": a past session replaces the live one on the map, feed, stats and lists
+  const viewRec = s.viewId ? allRecs.find((r) => r.id === s.viewId) ?? null : null;
+  const base = useMemo(() => (viewRec ? viewRec.catches.map((c) => ({ ...c, sid: viewRec.id, fresh: undefined })) : current), [viewRec, current]);
   // past sessions switched on with "Include": their catches join the map, feed, stats and lists
-  const included = useMemo(() => s.sessions.filter((r) => s.includeIds.includes(r.id)), [s.sessions, s.includeIds]);
+  const included = useMemo(() => allRecs.filter((r) => s.includeIds.includes(r.id) && r.id !== viewRec?.id), [allRecs, s.includeIds, viewRec]);
   const catches = useMemo(() => {
-    if (!included.length) return current;
-    const have = new Set(current.map((c) => c.id));
+    if (!included.length) return base;
+    const have = new Set(base.map((c) => c.id));
     const past = included.flatMap((r) => r.catches.filter((c) => !have.has(c.id)).map((c) => ({ ...c, sid: r.id, fresh: undefined })));
-    return [...current, ...past].sort((a, b) => b.at - a.at);
-  }, [current, included]);
+    return [...base, ...past].sort((a, b) => b.at - a.at);
+  }, [base, included]);
   const members = useMemo(() => {
     const m: Record<string, Member> = {};
-    for (const r of included) for (const c of r.crew) if (!s.members[c.pid]) m[c.pid] = { pid: c.pid, name: c.name, color: c.color, avatar: c.avatar, status: "crew" };
-    return { ...m, ...s.members };
-  }, [included, s.members]);
+    for (const r of viewRec ? [viewRec, ...included] : included) for (const c of r.crew) if (!m[c.pid] && (viewRec || !s.members[c.pid])) {
+      const live = s.members[c.pid];
+      m[c.pid] = { pid: c.pid, name: live?.status === "me" ? live.name : c.name, color: c.color, avatar: c.avatar ?? live?.avatar, status: c.pid === s.meId ? "me" : "crew" };
+    }
+    return viewRec ? { ...s.members, ...m } : { ...m, ...s.members };
+  }, [included, viewRec, s.members, s.meId]);
+  const crewIds = useMemo(() => (viewRec ? new Set(viewRec.crew.map((c) => c.pid)) : liveCrew), [viewRec, liveCrew]);
 
   // maps visited this session, current map first
   // catches per map this session; every map can be picked (handy when not playing), default = where you are
@@ -44,7 +53,8 @@ export function App() {
   const [picked, setPicked] = useState<MapId | null>(null);
   // when you move to another map in game, follow it (a tab you picked only holds until then)
   useEffect(() => { if (here) setPicked(null); }, [here]);
-  const map: MapId = picked ?? here ?? busiest ?? "lake";
+  useEffect(() => setPicked(null), [s.viewId]);
+  const map: MapId = picked ?? (viewRec ? busiest : here ?? busiest) ?? "lake";
   const [focus, setFocus] = useState<number | null>(null);
   const [feedOpen, setFeedOpen] = useState(() => localStorage.getItem("gfl-feed") !== "0");
   const toggleFeed = () => setFeedOpen((o) => { localStorage.setItem("gfl-feed", o ? "0" : "1"); return !o; });
@@ -58,6 +68,9 @@ export function App() {
     document.querySelector(".stage")?.scrollIntoView({ behavior: "smooth" });
   };
 
+  // a live session: a crew catch in the last 45 minutes (the app's session break)
+  const liveNow = current.some((c) => now - c.at < 45 * 60_000);
+  const [showPlayers, setShowPlayers] = useState(false);
   const me = s.members[s.meId];
   const statusPill = s.status === "live" ? <span className="pill live"><i />Live · {s.ratePerMin} catches/min game-wide</span>
     : s.status === "reconnecting" ? <span className="pill warn"><i />Reconnecting…</span>
@@ -74,6 +87,10 @@ export function App() {
           <div className="brand"><b>GONE Fishing</b><span>Session tracker</span></div>
           {statusPill}
           <div className="sess">
+            {viewRec && <span className="pill viewing" title="A past session is showing instead of the live one">
+              <i />Viewing {sessionWhen(viewRec.start, viewRec.end)}
+              <button className="btn" onClick={() => void session.view(null)}>Back to live</button>
+            </span>}
             <span className="eyebrow">Session since {clock(s.sessionStart)}{s.sessionMode === "auto" ? " (auto)" : ""}</span>
             {s.myMap && <span className="eyebrow">· {me?.name ?? "You"}: {s.myMap.replace(/^The /, "")}, day {s.myDay}</span>}
             <button className="btn" onClick={() => session.newSession("manual")} title="Only count catches from now on">New session</button>
@@ -87,13 +104,24 @@ export function App() {
           <div className="mapcol">
             <MapView key={map} map={map} catches={catches.filter((c) => mapId(c.map) === map)} members={members} now={now} focusId={focus} selected={sel}
               insetLeft={feedOpen ? 370 : 0}
-              stats={<GroupTotals catches={sel ? catches.filter((c) => c.pid === sel) : catches} members={members} start={s.sessionStart} now={now} label={`${sel ? `${members[sel]?.name} this session` : "Whole group this session"}${included.length ? ` + ${included.length} past` : ""}`} />}
+              stats={<GroupTotals catches={sel ? catches.filter((c) => c.pid === sel) : catches} members={members} start={viewRec?.start ?? s.sessionStart} now={viewRec ? viewRec.end : now} label={`${sel ? `${members[sel]?.name} this session` : viewRec ? `Session of ${sessionWhen(viewRec.start, viewRec.end)}` : "Whole group this session"}${included.length ? ` + ${included.length} past` : ""}`} />}
               overlay={<Feed catches={catches} members={members} now={now} selected={sel} onPick={pick} open={feedOpen} onToggle={toggleFeed} />}
               tabs={(Object.keys(MAPS) as MapId[]).map((id) => ({ id, name: MAPS[id].name, color: MAPS[id].color, on: id === map, count: perMap.get(id) ?? 0, here: id === here, pick: () => setPicked(id) }))} />
           </div>
           <aside className="side">
-            <Crew s={s} catches={catches} now={now} selected={sel} onSelect={setSelected} />
-            <Sessions s={s} current={current} now={now} />
+            {/* playing now: players first. Not playing: past sessions first; viewing one shows its players */}
+            {viewRec ? <>
+              <Crew s={s} catches={catches} now={now} selected={sel} onSelect={setSelected}
+                past={{ members: viewRec.crew.map((c) => members[c.pid]).filter(Boolean), label: sessionWhen(viewRec.start, viewRec.end) }} />
+              <Sessions s={s} current={current} now={now} />
+            </> : liveNow || showPlayers ? <>
+              <Crew s={s} catches={catches} now={now} selected={sel} onSelect={setSelected} />
+              <Sessions s={s} current={current} now={now} />
+              {!liveNow && <button className="btn ghost sidetoggle" onClick={() => setShowPlayers(false)}>Hide players</button>}
+            </> : <>
+              <Sessions s={s} current={current} now={now} />
+              <p className="hint sidenote">No one in your crew has caught a fish in the last 45 minutes. Players and crew detection come back with the next catch. <button className="link" onClick={() => setShowPlayers(true)}>Show players now</button></p>
+            </>}
           </aside>
         </div>
       </div>

@@ -1,10 +1,9 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { FISH, MAPS, mapId } from "../gameData";
 import { session, type Catch, type SessionRecord, type State } from "../session";
-import { duration, fmt, lb } from "../util";
+import { dayLabel, duration, fmt, lb, sessionWhen } from "../util";
 import { sumGold } from "../value";
 
-const when = (t: number) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 function stats(cs: Catch[], start: number, end: number) {
   const hours = Math.max((end - start) / 3_600_000, 1 / 60);
@@ -17,11 +16,19 @@ function stats(cs: Catch[], start: number, end: number) {
   };
 }
 
-/** Past sessions: save, import/export, compare side by side, or include their catches in the current view. */
+type Row = {
+  id: string; start: number; end: number; maps: string[]; days: string; n: number; weight: number; gold: number | null;
+  crew: { pid: string; name: string; avatar?: string; color?: string; n?: number }[];
+  shared: boolean; local?: SessionRecord; rec?: SessionRecord;
+};
+
+/** Past sessions: stored on the server for everyone in them (automatic), plus ones kept only in this browser. */
 export function Sessions({ s, current, now }: { s: State; current: Catch[]; now: number }) {
   const file = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
   const flash = (m: string) => { setMsg(m); setTimeout(() => setMsg(""), 4000); };
+  const act = async (id: string, f: () => Promise<unknown>) => { setBusy(id); try { await f(); } finally { setBusy(null); } };
 
   const save = async () => { const r = await session.archive(); flash(r ? `Saved: ${r.catches.length} catches` : "Nothing to save yet"); };
   const importFiles = async (files: FileList | null) => {
@@ -39,51 +46,104 @@ export function Sessions({ s, current, now }: { s: State; current: Catch[]; now:
     URL.revokeObjectURL(a.href);
   };
 
-  const cmp = s.sessions.find((r) => r.id === s.compareId);
+  // one list: stored sessions, plus local ones that aren't also stored (same time span)
+  const rows = useMemo(() => {
+    const shared = (s.shared ?? []).filter((x) => x.id !== s.lobby?.id); // the live session is the one on screen
+    const out: Row[] = shared.map((x) => {
+      const rec = s.sharedRecs[x.id];
+      return {
+        id: x.id, start: x.start, end: x.end, maps: x.maps, days: x.days ? (x.days[0] === x.days[1] ? `${x.days[0]}` : `${x.days[0]}–${x.days[1]}`) : "—",
+        n: x.n, weight: x.weight, gold: rec ? sumGold(rec.catches) : null, shared: true, rec,
+        crew: x.members.filter((m) => m.n > 0).sort((a, b) => b.n - a.n).map((m) => ({ ...m, color: rec?.crew.find((c) => c.pid === m.pid)?.color ?? s.members[m.pid]?.color })),
+      };
+    });
+    for (const r of s.sessions) {
+      if (shared.some((x) => r.start <= x.end && r.end >= x.start)) continue;
+      const st = stats(r.catches, r.start, r.end);
+      const per = new Map<string, number>();
+      r.catches.forEach((c) => per.set(c.pid, (per.get(c.pid) ?? 0) + 1));
+      out.push({ id: r.id, start: r.start, end: r.end, maps: r.maps, days: st.days, n: st.fish, weight: st.weight, gold: st.gold, shared: false, local: r, rec: r, crew: r.crew.map((c) => ({ ...c, n: per.get(c.pid) ?? 0 })) });
+    }
+    return out.sort((a, b) => b.start - a.start);
+  }, [s.shared, s.sharedRecs, s.sessions, s.lobby?.id, s.members]);
+
+  // time played together, per crewmate (sessions where you both caught fish)
+  const together = useMemo(() => {
+    const m = new Map<string, { name: string; ms: number; n: number }>();
+    for (const r of rows) {
+      if (!r.crew.some((c) => c.pid === s.meId)) continue;
+      for (const c of r.crew) {
+        if (c.pid === s.meId || !c.n) continue;
+        const t = m.get(c.pid) ?? { name: c.name, ms: 0, n: 0 };
+        t.ms += r.end - r.start; t.n++;
+        m.set(c.pid, t);
+      }
+    }
+    return [...m.values()].sort((a, b) => b.ms - a.ms).slice(0, 5);
+  }, [rows, s.meId]);
+
+  const cmp = s.compareId ? s.sessions.find((r) => r.id === s.compareId) ?? s.sharedRecs[s.compareId] : undefined;
   return (
     <div className="panel sessions">
       <div className="ph2">
         <h2>Sessions</h2>
         <span className="sess-actions">
-          <button className="btn" onClick={save} title="Save this session to the history now (it's also saved automatically when a new session starts)">Save this session</button>
+          <button className="btn ghost" onClick={save} title="Keep a copy of this session in this browser too (sessions are stored online automatically)">Save copy</button>
           <button className="btn ghost" onClick={() => file.current?.click()} title="Load a session file (exported here, or made with scripts/export-session.mjs)">Import</button>
           <input ref={file} type="file" accept=".json,application/json" multiple hidden onChange={(e) => importFiles(e.target.files)} />
         </span>
       </div>
       {msg && <p className="hint">{msg}</p>}
-      {!s.sessions.length && <p className="hint">Finished sessions are saved here automatically when a new one starts. Compare against them, or include their catches on the map, feed and stats.</p>}
+      {together.length > 0 && (
+        <p className="together" title="Total length of the past sessions where you both caught fish">
+          Played together: {together.map((t, i) => <span key={i}><b>{t.name}</b> {duration(t.ms)} <small>({t.n})</small></span>)}
+        </p>
+      )}
+      {s.shared === null && !rows.length && <p className="hint">Loading past sessions…</p>}
+      {s.shared !== null && !rows.length && <p className="hint">Every session is stored automatically once someone catches a fish. Everyone who was in it can open it here later.</p>}
       <div className="slist">
-        {s.sessions.map((r) => {
-          const st = stats(r.catches, r.start, r.end);
-          const inc = s.includeIds.includes(r.id), cmpOn = s.compareId === r.id;
+        {rows.map((r) => {
+          const inc = s.includeIds.includes(r.id), cmpOn = s.compareId === r.id, viewing = s.viewId === r.id;
+          const title = r.local?.title;
           return (
-            <div key={r.id} className={`srow${inc ? " inc" : ""}${cmpOn ? " cmp" : ""}`}>
+            <div key={r.id} className={`srow${inc ? " inc" : ""}${cmpOn ? " cmp" : ""}${viewing ? " viewing" : ""}`}>
               <div className="stop">
-                <b title={r.title ? when(r.start) : undefined}>{r.title ?? when(r.start)}</b>
-                {r.maps.map((m) => { const id = mapId(m); return id ? <span key={m} className="md" style={{ background: MAPS[id].color }}>{MAPS[id].code}</span> : null; })}
-                <span className="sub">{r.title ? `${when(r.start)} · ` : ""}{duration(r.end - r.start)} · days {st.days}</span>
+                <b>{title ?? dayLabel(r.start, now)}</b>
+                <span className="stime">{title ? `${dayLabel(r.start, now)} · ` : ""}{hm(r.start)} – {hm(r.end)}</span>
+                {r.maps.map((m) => { const id = mapId(m); return id ? <span key={m} className="md" style={{ background: MAPS[id].color }} title={m}>{MAPS[id].code}</span> : null; })}
+                {r.shared ? <span className="tag shared" title="Stored online: everyone in this session can open it">online</span> : <span className="tag" title="Only in this browser">local</span>}
+                <span className="sub">{duration(r.end - r.start)} · day {r.days}</span>
               </div>
-              <div className="sub">
-                {r.crew.map((c) => <span key={c.pid} className="screw" title={c.name}><i style={{ background: c.color }} />{c.name}</span>)}
+              <div className="screwrow">
+                {r.crew.map((c) => (
+                  <span key={c.pid} className="screw" title={`${c.name}${c.n != null ? ` · ${c.n} fish` : ""}`}>
+                    {c.avatar ? <img className="sava" src={c.avatar} alt="" /> : <i style={{ background: c.color ?? "#888" }} />}{c.name}{c.n != null && <small> ×{c.n}</small>}
+                  </span>
+                ))}
               </div>
               <div className="sline">
-                <span><b>{st.fish}</b> fish · {lb(st.weight)} · <span className="gold">≈{fmt(st.gold, 0)}g</span></span>
+                <span><b>{r.n}</b> fish · {lb(r.weight)}{r.gold != null && <> · <span className="gold">≈{fmt(r.gold, 0)}g</span></>}</span>
                 <span className="sbtns">
-                  <button className={`tg${cmpOn ? " on" : ""}`} aria-pressed={cmpOn} onClick={() => session.setCompare(cmpOn ? null : r.id)} title="Compare with the current session">Compare</button>
-                  <button className="tg" aria-pressed={inc} onClick={() => session.toggleInclude(r.id)} title="Show this session's catches on the map, feed and stats">Include</button>
-                  <button className="link" onClick={() => { const t = prompt("Name this session", r.title ?? ""); if (t !== null) session.renameSession(r.id, t.trim()); }}>Rename</button>
-                  <button className="link" onClick={() => exportRec(r)}>Export</button>
-                  <button className="link danger" onClick={() => confirm(`Delete the session from ${when(r.start)}?`) && session.deleteSession(r.id)}>Delete</button>
+                  <button className={`tg${viewing ? " on" : ""}`} aria-pressed={viewing} disabled={busy === r.id} onClick={() => act(r.id, () => session.view(viewing ? null : r.id))} title="Show this session on the map, feed and stats instead of the live one">{viewing ? "Viewing" : "View"}</button>
+                  <button className="tg" aria-pressed={cmpOn} disabled={busy === r.id} onClick={() => act(r.id, () => session.setCompare(cmpOn ? null : r.id))} title="Compare with the current session">Compare</button>
+                  <button className="tg" aria-pressed={inc} disabled={busy === r.id} onClick={() => act(r.id, () => session.toggleInclude(r.id))} title="Add this session's catches to the live map, feed and stats">Include</button>
+                  {r.rec && <button className="link" onClick={() => exportRec(r.rec!)}>Export</button>}
+                  {r.local && <>
+                    <button className="link" onClick={() => { const t = prompt("Name this session", r.local!.title ?? ""); if (t !== null) session.renameSession(r.id, t.trim()); }}>Rename</button>
+                    <button className="link danger" onClick={() => confirm(`Delete the session from ${sessionWhen(r.start, r.end)}?`) && session.deleteSession(r.id)}>Delete</button>
+                  </>}
                 </span>
               </div>
             </div>
           );
         })}
       </div>
-      {cmp && <Compare now={now} cur={stats(current, s.sessionStart, Math.max(now, s.sessionStart))} past={stats(cmp.catches, cmp.start, cmp.end)} pastLabel={cmp.title ?? when(cmp.start)} />}
+      {cmp && <Compare now={now} cur={stats(current, s.sessionStart, Math.max(now, s.sessionStart))} past={stats(cmp.catches, cmp.start, cmp.end)} pastLabel={cmp.title ?? sessionWhen(cmp.start, cmp.end)} />}
     </div>
   );
 }
+
+const hm = (t: number) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 function Compare({ cur, past, pastLabel }: { cur: ReturnType<typeof stats>; past: ReturnType<typeof stats>; pastLabel: string; now: number }) {
   const rows: [string, number, number, (n: number) => string][] = [

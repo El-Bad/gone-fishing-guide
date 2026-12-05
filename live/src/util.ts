@@ -26,3 +26,17 @@ export function useNow(ms = 15000) {
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(id); }, [ms]);
   return now;
 }
+
+const DAY = 86_400_000;
+/** "Today", "Yesterday", or "Thu, Dec 3" */
+export function dayLabel(t: number, now = Date.now()) {
+  const d = new Date(t), today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  const diff = Math.floor((today.getTime() - new Date(d).setHours(0, 0, 0, 0)) / DAY);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", ...(d.getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}) });
+}
+const hm = (t: number) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+/** when a session took place: "Thu, Dec 3 · 7:02 PM – 9:40 PM" */
+export const sessionWhen = (start: number, end: number) => `${dayLabel(start)} · ${hm(start)} – ${hm(end)}`;
