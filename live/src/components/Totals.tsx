@@ -1,20 +1,24 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { GambleChart } from "./GambleChart";
+import { GoldChart } from "./GoldChart";
 import { FISH, tierLabel } from "../gameData";
 import type { Catch, Gamble, Member } from "../session";
 import { duration, fmt, lb } from "../util";
 import { gambleNet, sumGold } from "../value";
-import { setValueMode, signed, useValueMode, VALUE_MODES } from "../valueMode";
+import { signed, useValueMode } from "../valueMode";
 
 /** session stats on one line (shown in the map's tab row; scrolls sideways when it doesn't fit) */
-export function GroupTotals({ catches, gambles, members, start, now, label }: { catches: Catch[]; gambles: Gamble[]; members: Record<string, Member>; start: number; now: number; label?: string }) {
+export function GroupTotals({ catches, gambles, allCatches, allGambles, selected, members, start, now, label }: { catches: Catch[]; gambles: Gamble[]; allCatches?: Catch[]; allGambles?: Gamble[]; selected?: string | null; members: Record<string, Member>; start: number; now: number; label?: string }) {
   const mode = useValueMode();
+  const [chart, setChart] = useState(false);
+  const [goldOpen, setGoldOpen] = useState(false);
   const t = useMemo(() => {
     const best = catches.reduce<Catch | null>((a, c) => (!a || c.weight > a.weight ? c : a), null);
     const won = gambles.filter((g) => g.after > g.before).length;
     return { catchGold: sumGold(catches), gnet: gambleNet(gambles), gn: gambles.length, won, n: catches.length, w: catches.reduce((a, c) => a + c.weight, 0), species: new Set(catches.map((c) => c.fish)).size, best };
   }, [catches, gambles]);
   const shown = mode === "catches" ? t.catchGold : mode === "gambles" ? t.gnet : t.catchGold + t.gnet;
-  const next = VALUE_MODES[(VALUE_MODES.findIndex(([m]) => m === mode) + 1) % VALUE_MODES.length];
   // right-aligned: when it doesn't fit, keep the right end (session time) in view unless you've scrolled it yourself
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -31,13 +35,20 @@ export function GroupTotals({ catches, gambles, members, start, now, label }: { 
       <span className="ss" title={t.best ? `${t.best.fish} · ${lb(t.best.weight)} by ${members[t.best.pid]?.name ?? "?"}` : undefined}>
         <b>{t.best ? `${t.best.fish} ${lb(t.best.weight)}` : "—"}</b><small>biggest{t.best ? ` · ${members[t.best.pid]?.name ?? "?"}` : ""}</small>
       </span>
-      <button className="ss ssbtn" onClick={() => setValueMode(next[0])}
-        title={`Catches ≈${fmt(t.catchGold, 0)} · gambles ${signed(t.gnet, 0)} (${t.gn}) · total ≈${fmt(t.catchGold + t.gnet, 0)}
-Catch value is trader gold before cooking and totem buffs, from the game's price curves.
-Click to show ${next[1].toLowerCase()}.`}>
-        <b className={mode === "gambles" ? (t.gnet >= 0 ? "up" : "down") : "gold"}>{mode === "gambles" ? signed(shown, 0) : `≈${fmt(shown, 0)}`}</b><small>gold · {mode}</small>
-      </button>
-      {t.gn > 0 && <span className="ss" title={`${t.gn} gambles: ${t.won} won, ${t.gn - t.won} lost`}><b className={t.gnet >= 0 ? "up" : "down"}>{signed(t.gnet, 0)}</b><small>gambles ({t.won}/{t.gn})</small></span>}
+      <span className="ss ssbox">
+        <button className="ssbtn" aria-haspopup="dialog" onClick={() => setGoldOpen(true)}
+          title={`Catches ≈${fmt(t.catchGold, 0)} · gambles ${signed(t.gnet, 0)} · total ≈${fmt(t.catchGold + t.gnet, 0)}
+Catch value is trader gold before cooking and totem buffs, from the game's price curves.`}>
+          <b className={mode === "gambles" ? (t.gnet >= 0 ? "up" : "down") : "gold"}>{mode === "gambles" ? signed(shown, 0) : `≈${fmt(shown, 0)}`}</b><small>gold · {mode}</small><BarsIcon />
+        </button>
+      </span>
+      {t.gn > 0 && <span className="ss ssbox">
+        <button className="ssbtn" onClick={() => setChart(true)} title={`${t.gn} gambles: ${t.won} won, ${t.gn - t.won} lost · open the chart`}>
+          <b className={t.gnet >= 0 ? "up" : "down"}>{signed(t.gnet, 0)}</b><small>gambles ({t.won}/{t.gn})</small><BarsIcon />
+        </button>
+      </span>}
+      {chart && createPortal(<GambleChart gambles={allGambles ?? gambles} members={members} initial={selected ?? null} onClose={() => setChart(false)} />, document.body)}
+      {goldOpen && createPortal(<GoldChart catches={allCatches ?? catches} gambles={allGambles ?? gambles} members={members} onClose={() => setGoldOpen(false)} />, document.body)}
       <span className="ss"><b>{t.n}</b><small>fish</small></span>
       <span className="ss"><b>{fmt(t.w, 0)}</b><small>lb</small></span>
       <span className="ss"><b>{t.species}</b><small>species</small></span>
@@ -79,3 +90,9 @@ export function SpeciesTable({ catches, members }: { catches: Catch[]; members: 
   );
 }
 
+/** small bar-chart glyph: "this opens a chart" */
+const BarsIcon = () => (
+  <svg className="ssic" width="13" height="12" viewBox="0 0 13 12" aria-hidden="true">
+    <rect x="1" y="6" width="3" height="5" rx="1" /><rect x="5" y="2" width="3" height="9" rx="1" /><rect x="9" y="4" width="3" height="7" rx="1" />
+  </svg>
+);
