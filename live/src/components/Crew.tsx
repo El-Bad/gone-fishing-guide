@@ -1,10 +1,10 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 type SortKey = "fish" | "weight" | "value";
 const SORTS: [SortKey, string][] = [["fish", "Fish"], ["weight", "Weight"], ["value", "Value"]];
-import { api } from "../api";
 import { describe } from "../detect";
 import { FISH } from "../gameData";
+import { usePlayerSearch } from "../usePlayerSearch";
 import { session, type Catch, type Member, type State } from "../session";
 import { ago, clock, fmt, lb } from "../util";
 import { sumGold } from "../value";
@@ -144,23 +144,13 @@ function PlayerCard({ m, cs, rank, sort, share, now, selected, dim, onClick, pas
 }
 
 function AddPlayer() {
-  const [q, setQ] = useState("");
-  const [hits, setHits] = useState<{ profileId: string; playerName: string }[]>([]);
-  const timer = useRef(0);
-  const search = (v: string) => {
-    setQ(v);
-    clearTimeout(timer.current);
-    if (v.trim().length < 2) { setHits([]); return; }
-    timer.current = window.setTimeout(async () => {
-      try { setHits((await api.search(v.trim())).suggestions.slice(0, 8).map((s) => ({ profileId: s.profileId, playerName: s.playerName || s.label || s.profileId }))); } catch { setHits([]); }
-    }, 250);
-  };
+  const { q, hits, search, onKeyDown, reset } = usePlayerSearch((h) => { session.addCrew(h.profileId, h.playerName); reset(); }, { limit: 8 });
   return (
     <div className="addp">
-      <input type="search" placeholder="Add a player by name…" value={q} onChange={(e) => search(e.target.value)} />
+      <input type="search" placeholder="Add a player by name…" value={q} onChange={(e) => search(e.target.value)} onKeyDown={onKeyDown} title="Type a name in full and press Enter to add them" />
       {hits.length > 0 && (
         <div className="hits">
-          {hits.map((h) => <button key={h.profileId} onClick={() => { session.addCrew(h.profileId, h.playerName); setQ(""); setHits([]); }}>{h.playerName} <small>#{h.profileId}</small></button>)}
+          {hits.map((h) => <button key={h.profileId} onClick={() => { session.addCrew(h.profileId, h.playerName); reset(); }}>{h.playerName} <small>#{h.profileId}</small></button>)}
         </div>
       )}
     </div>
