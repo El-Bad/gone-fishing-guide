@@ -13,7 +13,7 @@ import json, sys, threading, time, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-MAPNAME = {"lake": "The Lake", "jungle": "The Jungle", "swamp": "The Swamp", "canyon": "The Canyons", "arctic": "The Arctic"}
+MAPNAME = {"lake": "The Lake", "jungle": "The Jungle", "swamp": "The Swamp", "canyon": "The Canyon", "arctic": "The Arctic"}
 gid = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else "jungle"
 arg = lambda k, d: type(d)(sys.argv[sys.argv.index(k) + 1]) if k in sys.argv else d
 TARGET, RATE = arg("--target", 15000), arg("--rate", 4.0)
@@ -150,12 +150,15 @@ if "--leaderboards" in sys.argv:
 todo_players = [p for p in players]
 seen_players = set()
 with ThreadPoolExecutor(3) as pool:
-    last_discover = time.time()
+    last_discover = time.time(); dry = 0
     while len(done) < TARGET:
         if not todo_players:
             if time.time() - last_discover < 10:
                 time.sleep(10 - (time.time() - last_discover))
             n = discover() + discover_random(); last_discover = time.time()
+            dry = 0 if n else dry + 1
+            if dry >= 15:  # nobody new for a long while: stop with what we have rather than loop forever
+                print(f"no new players after {dry} tries, stopping", flush=True); break
             todo_players = [p for p in players if p not in seen_players]
             print(f"  +{n} players (live feed + random profiles)", flush=True)
             continue
