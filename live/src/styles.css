@@ -1308,3 +1308,12 @@ button.lbbadge:hover{filter:brightness(1.2)}
 .vsel{border-top:1px solid rgba(255,255,255,.1);padding-top:5px;display:grid;gap:2px;font-size:11px}
 .vsel b{font:700 12px var(--font-display)}
 .vlegend{width:300px;max-height:60vh;overflow:auto}
+
+/* catch card: weight · depth · gold side by side, centred; gear at the time of the catch under them */
+.cpop-big{grid-template-columns:1fr 1fr 1fr}
+.cpop-big>.cstat{justify-items:center;text-align:center;align-content:center}
+.cpop-big>.cstat b{font:800 17px var(--font-display);white-space:nowrap}
+.cpop-big>.cstat small{white-space:nowrap}
+.cpop-big .cgear{grid-column:1/-1;display:flex;justify-content:center;gap:6px;padding-top:2px}
+.cpop-big .cgear i{font:500 10.5px var(--font-mono);font-style:normal;color:var(--muted);padding:1px 7px;border:1px solid rgba(255,255,255,.12);border-radius:999px}
+.cpop-big .cgear b{font:700 11px var(--font-mono);color:#e5ebe8}

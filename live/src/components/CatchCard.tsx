@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { api, cachedDetail, type CatchDetail } from "../api";
 import { LeaderboardModal } from "./LeaderboardModal";
 import { FISH, MAPS, mapId, tierLabel } from "../gameData";
 import { fishImg } from "../fishImage";
@@ -27,6 +28,16 @@ export function CatchCard({ c, m, x, y, onClose }: { c: Catch; m?: Member; x: nu
   usePixelSnap(cardRef);
   const sz = sizeOfRanked(c.fish, c.weight, ranks?.sp, ranks?.spTotal), g = catchGold(c), base = baseGold(c.fish, c.weight), img = fishImg(c.fish, 128);
   const f = FISH[c.fish], mid = mapId(c.map);
+  // depth and gear at the time of the catch: on the catch once its details are in; otherwise fetched (cached) for the card
+  const [det, setDet] = useState<CatchDetail | null>(() => cachedDetail(c.id) ?? null);
+  useEffect(() => {
+    if (c.line != null && c.depth != null) return;
+    let gone = false;
+    void api.catchDetail(c.id, true).then((d) => { if (!gone) setDet(d); });
+    return () => { gone = true; };
+  }, [c.id, c.line, c.depth]);
+  const depth = c.depth ?? det?.depth ?? null;
+  const gear = c.line != null ? { line: c.line, rod: c.rod, sinker: c.sinker } : det ? { line: det.line, rod: det.rod, sinker: det.sinker } : null;
   const below = cardOpensBelow(y);
   return (
     <div ref={cardRef} className={`cpop${below ? " below" : ""}`} style={{ left: `${x}%`, top: `${y}%`, ["--pc" as string]: m?.color ?? "#888" }} role="dialog" aria-label={`${c.fish} caught by ${m?.name ?? c.pid}`}
@@ -47,17 +58,19 @@ export function CatchCard({ c, m, x, y, onClose }: { c: Catch; m?: Member; x: nu
           ? <button className="lbopen" onClick={() => setBoard(true)} title="Show this catch on the species leaderboard">#{ranks.sp.toLocaleString("en-US")} of {ranks.spTotal.toLocaleString("en-US")} this season · {topPct(ranks.sp, ranks.spTotal)} <span aria-hidden="true">›</span></button>
           : sz && <small>{sz.pct != null ? `heavier than ${Math.round(Math.min(99.9, sz.pct))}% of catches` : `${sz.vsAvg.toFixed(1)}× the average`}</small>}
         {ranks?.all && <small>{ordinal(ranks.all)} largest of {ranks.allTotal?.toLocaleString("en-US")}</small>}</span>
-        <span><b>{lb(c.weight)}</b></span>
-        <span className="gold"><b>{g != null ? `≈${fmt(g, g < 100 ? 1 : 0)}g` : "—"}</b>{c.mult != null && c.mult !== 1 && base != null && <small>{fmt(base, 1)}g × {fmt(c.mult, 2)} bonus</small>}</span>
+        <span className="cstat"><b>{lb(c.weight)}</b><small>weight</small></span>
+        <span className="cstat"><b>{depth != null ? fmt(depth, 0) : "—"}</b><small>deep</small></span>
+        <span className="cstat gold"><b>{g != null ? `≈${fmt(g, g < 100 ? 1 : 0)}g` : "—"}</b><small>{c.mult != null && c.mult !== 1 && base != null ? `${fmt(base, 1)}g × ${fmt(c.mult, 2)} bonus` : "trader gold"}</small></span>
+        {gear && <span className="cgear" title="Line, rod and sinker levels when this fish was caught">
+          <i>Line <b>{gear.line}</b></i><i>Rod <b>{gear.rod}</b></i><i>Sinker <b>{gear.sinker}</b></i>
+        </span>}
       </div>
       <ValueCurve fish={c.fish} weight={c.weight} mult={c.mult} exactPct={sz?.pct ?? null} band={sz?.k ?? null} />
       <dl className="cpop-grid">
         <div><dt>Caught by</dt><dd className="cpop-who">{m?.avatar ? <img src={avatarSrc(m.avatar)} alt="" referrerPolicy="no-referrer" /> : <i />}{m?.name ?? c.pid}</dd></div>
         <div><dt>When</dt><dd>{clock(c.at)} · <Ago t={c.at} /></dd></div>
         <div><dt>Bait</dt><dd>{c.bait ?? "—"}{c.score != null && <small> score {fmt(c.score, 0)}</small>}</dd></div>
-        <div><dt>Depth</dt><dd>{c.depth != null ? fmt(c.depth, 0) : "—"}</dd></div>
         <div><dt>Where</dt><dd>{mid ? MAPS[mid].name : c.map} · day {c.day}</dd></div>
-        {c.line != null && <div><dt>Gear</dt><dd>line {c.line} · rod {c.rod} · sinker {c.sinker}</dd></div>}
       </dl>
       {board && <LeaderboardModal fish={c.fish} catchId={c.id} seasonRank={ranks?.sp ?? lbRank?.season ?? null} onClose={() => setBoard(false)} />}
     </div>
