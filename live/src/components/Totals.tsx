@@ -1,11 +1,12 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { GambleChart } from "./GambleChart";
 import { GoldChart } from "./GoldChart";
 import { FishChart } from "./FishChart";
 import { FISH, tierLabel } from "../gameData";
-import type { Catch, Gamble, Member } from "../session";
-import { duration, fmt, lb } from "../util";
+import { session, useSession, type Catch, type Gamble, type Member } from "../session";
+import { Ago } from "./Ago";
+import { dateFmt, duration, fmt, lb } from "../util";
 import { gambleNet, sumGold } from "../value";
 import { signed } from "../valueMode";
 
@@ -54,7 +55,7 @@ Catch value is trader gold before cooking and totem buffs, from the game's price
       </span>
       {fishOpen && createPortal(<FishChart catches={allCatches ?? catches} members={members} initial={selected ?? null} onClose={() => setFishOpen(false)} />, document.body)}
       <span className="ss"><b>{fmt(t.w, 0)}</b><small>lb</small></span>
-      <span className="ss sess"><b>{duration(now - start)}</b><small>session</small></span>
+      <SessionInfo start={start} now={now} catches={catches} />
     </div>
   );
 }
@@ -98,3 +99,58 @@ const BarsIcon = () => (
     <rect x="1" y="6" width="3" height="5" rx="1" /><rect x="5" y="2" width="3" height="9" rx="1" /><rect x="9" y="4" width="3" height="7" rx="1" />
   </svg>
 );
+
+/** "2 h 17 min session": hover (or click to keep it open) for when it started, mode, status and the session controls */
+function SessionInfo({ start, now, catches }: { start: number; now: number; catches: Catch[] }) {
+  const s = useSession();
+  const [hover, setHover] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+  const card = useRef<HTMLDivElement>(null);
+  const hideT = useRef(0);
+  const open = hover || pinned;
+  useEffect(() => {
+    if (!pinned) return;
+    const off = (e: PointerEvent) => { if (!btn.current?.contains(e.target as Node) && !card.current?.contains(e.target as Node)) setPinned(false); };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setPinned(false);
+    addEventListener("pointerdown", off); addEventListener("keydown", esc);
+    return () => { removeEventListener("pointerdown", off); removeEventListener("keydown", esc); };
+  }, [pinned]);
+  const enter = () => { clearTimeout(hideT.current); setHover(true); };
+  const leave = () => { hideT.current = window.setTimeout(() => setHover(false), 180); };
+  const r = btn.current?.getBoundingClientRect();
+  const viewing = !!s.viewId;
+  const last = catches.reduce((a, c) => Math.max(a, c.at), 0);
+  const full = (t: number) => dateFmt({ weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(t);
+  const crew = Object.values(s.members).filter((m) => m.status !== "ignored").length;
+  const live = !viewing && last > 0 && now - last < 45 * 60_000;
+  return (
+    <>
+      <button ref={btn} className={`ss sess ssinfo${open ? " on" : ""}`} onClick={() => setPinned((p) => !p)} onMouseEnter={enter} onMouseLeave={leave} aria-expanded={open} aria-haspopup="dialog">
+        <b>{duration(now - start)}</b><small>session</small>
+      </button>
+      {open && r && createPortal(
+        <div ref={card} className="sinfo" role="dialog" aria-label="Session details" style={{ top: r.bottom + 8, right: Math.max(8, innerWidth - r.right) }} onMouseEnter={enter} onMouseLeave={leave}>
+          <div className="si-head">
+            <b>{viewing ? "Past session" : live ? "Session in progress" : "No catches lately"}</b>
+            {!viewing && <span className={`si-status ${s.status}`}>{s.status === "live" ? `Live · ${s.ratePerMin} catches/min game-wide` : s.status === "reconnecting" ? "Reconnecting…" : s.status === "error" ? s.error ?? "Error" : "Loading…"}</span>}
+          </div>
+          <dl className="si-grid">
+            <div><dt>Started</dt><dd>{full(start)}</dd></div>
+            <div><dt>{viewing ? "Ended" : "Last catch"}</dt><dd>{last ? <>{full(last)}{!viewing && <small> · <Ago t={last} /></small>}</> : "—"}</dd></div>
+            <div><dt>Length</dt><dd>{duration(now - start)}</dd></div>
+            <div><dt>Catches</dt><dd>{catches.length} by {new Set(catches.map((c) => c.pid)).size || crew} player{(new Set(catches.map((c) => c.pid)).size || crew) === 1 ? "" : "s"}</dd></div>
+            {!viewing && <div><dt>Counting from</dt><dd>{s.sessionMode === "auto" ? "your first catch after a 45-minute break (auto)" : "when you pressed New session"}</dd></div>}
+            {!viewing && s.myMap && <div><dt>You're on</dt><dd>{s.myMap.replace(/^The /, "")}, in-game day {s.myDay}</dd></div>}
+          </dl>
+          {!viewing && (
+            <div className="si-actions">
+              <button className="btn" onClick={() => { void session.newSession("manual"); setPinned(false); setHover(false); }} title="Only count catches from now on">New session</button>
+              {s.sessionMode === "manual" && <button className="btn ghost" onClick={() => { void session.newSession("auto"); setPinned(false); setHover(false); }} title="Start from your first catch after your last 45-minute break">Back to auto</button>}
+            </div>
+          )}
+          <p className="si-foot">Live data from the public <a href="https://gonefishing.gg" target="_blank" rel="noreferrer">gonefishing.gg</a> API · unofficial fan tool</p>
+        </div>, document.body)}
+    </>
+  );
+}

@@ -8,6 +8,7 @@ export interface Catch {
   id: number; pid: string; fish: string; weight: number; map: string; day: number; bait: string | null; score: number | null; at: number;
   sid?: string; // set on catches shown from a past session
   x?: number; y?: number; depth?: number; mult?: number; line?: number; rod?: number; sinker?: number; fresh?: number;
+  jw?: boolean; // caught on Jeremy Wade difficulty (from the catch's details)
 }
 /** a gamble at the trader: the fish's gold before and after */
 export interface Gamble { id: number; pid: string; fish: string; before: number; after: number; at: number; sid?: string; fresh?: number }
@@ -35,6 +36,8 @@ export interface State {
   shared: SharedSummary[] | null; sharedRecs: Record<string, SessionRecord>;
   /** a past session shown instead of the live one */
   viewId: string | null;
+  /** latest known line / rod / sinker levels (the crew shares them) */
+  gear: { line: number; rod: number; sinker: number; at: number } | null;
 }
 
 const COLORS = ["#f59e0b", "#a855f7", "#ef4444", "#22c55e", "#3b82f6", "#ec4899", "#eab308", "#14b8a6"];
@@ -97,7 +100,7 @@ class SessionStore {
       meId, sessionStart: saved?.sessionMode === "manual" ? saved.sessionStart : 0, sessionMode: saved?.sessionMode ?? "auto",
       autoAdd: saved?.autoAdd ?? true, catches: [], gambles: [], members, candidates, status: "loading", ratePerMin: 0, myMap: null, myDay: null,
       scan: { running: false, done: 0, total: 0, sameSpot: 0, checked: 0 },
-      sessions: [], compareId: null, includeIds: [], lobby: null, shared: null, sharedRecs: {}, viewId: null,
+      sessions: [], compareId: null, includeIds: [], lobby: null, shared: null, sharedRecs: {}, viewId: null, gear: null,
     };
     if (prev) this.adopt(prev);
   }
@@ -163,6 +166,7 @@ class SessionStore {
       v: 1, savedAt: Date.now(), sessionStart: s.sessionStart, maxId: this.maxId,
       catches: s.catches.filter((c) => c.at >= keepFrom).map(({ fresh: _f, ...c }) => c),
       gambles: s.gambles.filter((g) => g.at >= keepFrom).map(({ fresh: _f, ...g }) => g),
+      gear: s.gear,
       mine: [...this.mine.entries()].filter(([, p]) => p.at > Date.now() - 12 * HOUR).map(([id, p]) => [id, p.at, p.map, p.day]),
       members: info, scan: { hi: this.scanHi, forStart: this.scanFor, total: s.scan.total, sameSpot: s.scan.sameSpot },
       ruledOut: [...this.ruledOut.entries()].filter(([, at]) => Date.now() - at < 30 * 60_000),
@@ -183,7 +187,7 @@ class SessionStore {
     const members = { ...this.state.members };
     for (const [pid, inf] of Object.entries(snap.members ?? {})) if (members[pid]) members[pid] = { ...members[pid], ...(inf as Partial<Member>) };
     this.set({
-      members, catches: (snap.catches ?? []).sort((a: Catch, b: Catch) => b.at - a.at), gambles: (snap.gambles ?? []).sort((a: Gamble, b: Gamble) => b.at - a.at), restoredAt: snap.savedAt,
+      members, catches: (snap.catches ?? []).sort((a: Catch, b: Catch) => b.at - a.at), gambles: (snap.gambles ?? []).sort((a: Gamble, b: Gamble) => b.at - a.at), gear: snap.gear ?? null, restoredAt: snap.savedAt,
       sessionStart: this.state.sessionMode === "manual" ? this.state.sessionStart : snap.sessionStart,
       scan: { running: false, done: snap.scan?.total ?? 0, total: snap.scan?.total ?? 0, sameSpot: snap.scan?.sameSpot ?? 0, checked: this.checked.size, cached: true },
     });
@@ -320,7 +324,10 @@ class SessionStore {
   async view(id: string | null) {
     if (id && !this.state.sessions.some((r) => r.id === id) && !(await this.openShared(id))) return;
     this.set({ viewId: id });
+    // remembered, so a refresh shows the same session
+    if (id) localStorage.setItem(this.viewKey(), id); else localStorage.removeItem(this.viewKey());
   }
+  private viewKey = () => `gfl-view:${this.state.meId}`;
 
   private crewIds = () => Object.values(this.state.members).filter((m) => m.status !== "ignored").map((m) => m.pid);
   private isCrew = (pid: string) => { const m = this.state.members[pid]; return !!m && m.status !== "ignored"; };
@@ -343,6 +350,9 @@ class SessionStore {
   private async load() {
     const { meId } = this.state;
     await Promise.all([this.restoreSnapshot(), cacheReady, this.loadSessions()]); // draw from the last visit straight away
+    // reopen the session that was on screen before the refresh (straight away, before the slower catch-up)
+    const viewing = localStorage.getItem(this.viewKey());
+    if (viewing) void this.view(viewing).then(() => { if (!this.state.viewId) localStorage.removeItem(this.viewKey()); });
     const [me, myLog] = await Promise.all([api.player(meId), api.catchesSince(meId, Date.now() - 12 * HOUR, 12, (id) => this.mine.has(id))]);
     myLog.forEach((c) => this.mine.set(c.id, pt(fromLog(meId, c))));
     this.patchMember(meId, { name: me.player.playername, player: me.player, avatar: me.player.avatar, inGame: me.player.steamProfile?.isPlayingTarget, lastActive: me.player.lastactive });
@@ -374,6 +384,17 @@ class SessionStore {
     this.persist();
     this.schedulePublish(true);
     void this.loadShared();
+    void this.lookupGear();
+
+  }
+  /** no catch this session carried gear levels: read them from my newest catch */
+  private async lookupGear() {
+    if (this.state.gear) return;
+    let newest = 0;
+    for (const id of this.mine.keys()) if (id > newest) newest = id;
+    if (!newest) return;
+    const d = await api.catchDetail(newest, true);
+    if (d) this.noteGear(d.line, d.rod, d.sinker, d.at);
   }
   private connect() {
     this.es?.close();
@@ -444,6 +465,14 @@ class SessionStore {
     const rate = span >= 55_000 ? times.length : span >= 15_000 ? Math.round(((times.length - 1) * 60_000) / span) : this.state.ratePerMin;
     if (rate !== this.state.ratePerMin) this.set({ ratePerMin: rate });
   }
+  /** remember the newest line/rod/sinker levels seen on a crew catch */
+  private noteGear(line: number | null | undefined, rod: number | null | undefined, sinker: number | null | undefined, at: number) {
+    if (line == null || rod == null || sinker == null) return;
+    const g = this.state.gear;
+    if (g && g.at >= at) return;
+    if (g && g.line === line && g.rod === rod && g.sinker === sinker) { g.at = at; return; }
+    this.set({ gear: { line, rod, sinker, at } });
+  }
   private onCatch(raw: StreamCatch, live: boolean) {
     const now = Date.now();
     const c = fromStream(raw);
@@ -465,6 +494,7 @@ class SessionStore {
       if (c.at >= this.state.sessionStart) {
         if (live) c.fresh = now;
         this.addCatches([c]);
+        this.noteGear(raw.linelevel, raw.rodlevel, raw.sinkerlevel, c.at);
         this.patchMember(c.pid, { upgrades: { line: raw.linelevel, rod: raw.rodlevel, sinker: raw.sinkerlevel }, lastActive: raw.createdAt, ...(c.pid !== this.state.meId ? { name: raw.playername } : {}) });
         this.queuePositions(c.pid);
         this.fillDetails([c.id]);
@@ -539,9 +569,10 @@ class SessionStore {
     const i = this.state.catches.findIndex((c) => c.id === d.id);
     if (i < 0) return;
     const c = this.state.catches[i];
-    if (c.x != null && c.depth != null && c.mult != null) return;
+    if (c.x != null && c.depth != null && c.mult != null && c.jw != null) return;
     const catches = this.state.catches.slice();
-    catches[i] = { ...c, x: d.x ?? c.x, y: d.y ?? c.y, depth: d.depth ?? undefined, mult: d.mult, line: c.line ?? d.line, rod: c.rod ?? d.rod, sinker: c.sinker ?? d.sinker };
+    catches[i] = { ...c, x: d.x ?? c.x, y: d.y ?? c.y, depth: d.depth ?? undefined, mult: d.mult, line: c.line ?? d.line, rod: c.rod ?? d.rod, sinker: c.sinker ?? d.sinker, jw: d.bonus.jw };
+    this.noteGear(d.line, d.rod, d.sinker, d.at);
     this.set({ catches });
     this.schedulePublish();
   }

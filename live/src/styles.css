@@ -873,3 +873,329 @@ button.fi.fgam{cursor:pointer}
 .mapinner .cpop img{position:static;inset:auto;max-width:none;opacity:1;pointer-events:auto;transform:none}
 .mapinner .cpop img.cpop-pic{width:84px;height:36px;object-fit:contain}
 .mapinner .cpop .cpop-who img{width:18px;height:18px;object-fit:cover}
+
+/* map layers: the imagery is clipped to the frame; the catch card lives on a layer above it that isn't,
+   so a card near the edge can show outside the map frame */
+.mapview{overflow:visible;background:none}
+.mapclip{position:absolute;inset:0;overflow:hidden;border-radius:4px;background:#05080a}
+.mapcol{position:relative;z-index:3}
+.cardlayer{position:absolute;inset:0;pointer-events:none;z-index:9}
+.cardinner{position:absolute;left:0;top:0}
+.cardinner .cpop{pointer-events:auto}
+.cardinner .cpop img{position:static;inset:auto;max-width:none;opacity:1;pointer-events:auto;transform:none}
+.cardinner .cpop img.cpop-pic{width:84px;height:36px;object-fit:contain}
+.cardinner .cpop .cpop-who img{width:18px;height:18px;object-fit:cover}
+
+/* feed: collapse to a small tab (chevron) instead of closing */
+.fcollapse{display:grid;place-items:center;width:24px;height:24px;border-radius:6px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:var(--ink);cursor:pointer;padding:0}
+.fcollapse:hover{background:rgba(255,255,255,.1);border-color:var(--accent)}
+.fcollapse svg,.feedpill svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.feedpill{display:inline-flex;align-items:center;gap:6px;border-radius:8px;padding:6px 11px 6px 8px;background:rgba(14,19,21,.94);border:1px solid rgba(255,255,255,.14)}
+.feedpill:hover{border-color:var(--accent)}
+.feedpill svg{color:var(--accent)}
+.feedpill small{font:600 10.5px var(--font-mono);color:var(--muted);background:rgba(255,255,255,.07);border-radius:999px;padding:0 6px}
+
+/* bait + enemy markers show the creature's picture (gonefishing.gg bait art) in a ring of the category colour */
+.mk.pic{width:30px;height:30px;padding:0;background:radial-gradient(circle at 50% 40%,#22303a,#0b1114);border:2.5px solid var(--c);box-shadow:0 0 0 1px rgba(0,0,0,.7),0 2px 6px rgba(0,0,0,.75);overflow:hidden}
+.mk.pic.enemy{width:34px;height:34px;border-radius:9px}
+.mapinner .mk.pic img{position:static;inset:auto;width:100%;height:100%;object-fit:contain;padding:2px;box-sizing:border-box;pointer-events:none}
+.mlabel.bait{transform:translate(17px,-50%)}
+/* larger, on a light backdrop: the bait art is dark and reads poorly on the dark map */
+.mk.pic{width:38px;height:38px;background:radial-gradient(circle at 50% 42%,#fbf8ef,#d8d1bf 70%,#b9b09a);border-width:3px}
+.mk.pic.enemy{width:42px;height:42px;border-radius:10px;background:radial-gradient(circle at 50% 42%,#fff1f1,#e9c9c9 70%,#c99c9c)}
+.mapinner .mk.pic img{padding:3px}
+.mlabel.bait{transform:translate(22px,-50%)}
+
+/* ---- layout without a top bar: the map runs to the top; the right column starts with a small nav ---- */
+.sidecol{display:flex;flex-direction:column;min-height:0;min-width:0;gap:8px}
+.sidecol>.sidewrap{flex:1}
+.topnav{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex:none}
+.topnav .btn{padding:5px 12px}
+.mebtn{width:34px;height:34px;padding:0;border-radius:50%;border:2px solid color-mix(in srgb,var(--accent) 55%,var(--line));background:var(--panel);cursor:pointer;overflow:hidden;display:grid;place-items:center;transition:border-color .12s,transform .12s}
+.mebtn:hover{border-color:var(--accent);transform:scale(1.06)}
+.mebtn img{width:100%;height:100%;object-fit:cover}
+.mebtn span{font:800 14px var(--font-display);color:var(--ink)}
+
+/* viewing a past session: a small card fixed to the bottom right */
+.viewtoast{position:fixed;right:16px;bottom:16px;z-index:40;display:flex;align-items:center;gap:12px;padding:9px 10px 9px 14px;background:rgba(20,26,28,.97);border:1px solid color-mix(in srgb,var(--gold) 55%,var(--line));border-left:4px solid var(--gold);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.55);animation:cpopin .2s ease-out}
+.vt-dot{width:9px;height:9px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 3px color-mix(in srgb,var(--gold) 25%,transparent)}
+.vt-txt{display:grid;line-height:1.25}
+.vt-txt small{font:600 10.5px var(--font-mono);color:var(--gold);text-transform:uppercase;letter-spacing:.06em}
+.vt-txt b{font:700 13.5px var(--font-display)}
+.viewtoast .btn{padding:5px 12px}
+
+/* session length in the strip: opens session details */
+.ssinfo{background:none;border:0;border-left:1px solid var(--line);color:inherit;font:inherit;cursor:pointer;display:inline-flex;align-items:baseline;gap:5px;border-radius:0}
+.ssinfo:hover small,.ssinfo.on small{color:var(--ink)}
+.ssinfo:hover b,.ssinfo.on b{color:var(--accent)}
+.sdot{width:7px;height:7px;border-radius:50%;align-self:center;margin-left:2px}
+.sdot.on{background:var(--ok);box-shadow:0 0 0 2px color-mix(in srgb,var(--ok) 30%,transparent)}
+.sdot.idle{background:var(--muted)}
+.sdot.warn{background:var(--warn)}
+.sdot.past{background:var(--gold)}
+.sinfo{position:fixed;z-index:45;width:330px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;box-shadow:0 14px 36px rgba(0,0,0,.55);font-size:12.5px;animation:cpopin .14s ease-out}
+.si-head{display:grid;gap:3px;margin-bottom:8px}
+.si-head b{font:700 14px var(--font-display)}
+.si-status{font:500 11px var(--font-mono);color:var(--muted)}
+.si-status.live{color:var(--ok)}
+.si-status.reconnecting,.si-status.error{color:var(--warn)}
+.si-grid{display:grid;gap:5px;margin:0}
+.si-grid>div{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px;align-items:baseline}
+.si-grid dt{font:500 11px var(--font-mono);color:var(--muted)}
+.si-grid dd{margin:0}
+.si-grid dd small{color:var(--muted)}
+.si-actions{display:flex;gap:8px;margin-top:10px}
+.si-foot{margin:10px 0 0;font-size:11px;color:var(--muted)}
+.si-foot a{color:inherit}
+
+/* right column 500px */
+.stage{grid-template-columns:minmax(0,1fr) clamp(330px,34vw,500px)}
+/* session bar: fills the nav row next to Field guide / you */
+.topnav .sbar{flex:1;min-width:0}
+.sbar{display:flex;align-items:center;gap:10px;min-height:34px;padding:4px 6px 4px 11px;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--muted);border-radius:8px;box-sizing:border-box}
+.sbar.on{border-left-color:var(--ok)}
+.sbar.warn{border-left-color:var(--warn)}
+.sbar.past{border-left-color:var(--gold);border-color:color-mix(in srgb,var(--gold) 45%,var(--line));background:color-mix(in srgb,var(--gold) 7%,var(--panel))}
+.sb-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--muted)}
+.sbar.on .sb-dot{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 25%,transparent);animation:sbpulse 2s ease-in-out infinite}
+.sbar.warn .sb-dot{background:var(--warn)}
+.sbar.past .sb-dot{background:var(--gold);box-shadow:0 0 0 3px color-mix(in srgb,var(--gold) 25%,transparent)}
+@keyframes sbpulse{50%{box-shadow:0 0 0 5px color-mix(in srgb,var(--ok) 10%,transparent)}}
+.sb-txt{display:grid;line-height:1.2;min-width:0;flex:1}
+.sb-txt small{font:600 10px var(--font-mono);color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.sbar.on .sb-txt small{color:var(--ok)}
+.sbar.past .sb-txt small{color:var(--gold)}
+.sb-txt b{font:600 12.5px var(--font-display);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb-where{color:var(--muted);font-weight:500}
+.sb-back{padding:4px 10px;flex:none}
+
+/* player cards: share bar under the name (beside the avatar), so the card is one row shorter */
+.phead .who{display:flex;flex-direction:column;justify-content:center;gap:5px;align-self:center}
+.wholine{display:flex;align-items:baseline;gap:7px;min-width:0}
+.wholine b{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 14.5px var(--font-display)}
+.wholine .tag{flex:none;align-self:center}
+.wholine .sub{flex:1;min-width:0;font-size:11.5px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pcard .who .share{display:block;width:100%;height:3px;margin:0}
+.pquick{margin-top:3px}
+.pcard{padding-top:5px;padding-bottom:5px}
+/* picture markers: thin border, picture fills the tile (zoomed a little so its own transparent margin doesn't show) */
+.mk.pic{border-width:1.5px;padding:0;overflow:hidden}
+.mapinner .mk.pic img{padding:0;object-fit:cover;transform:scale(1.28);transform-origin:50% 55%}
+.mk.pic.enemy{border-radius:8px}
+/* picture markers: whole picture (no zoom), sized with the map zoom (small zoomed out, full size zoomed in),
+   gentle hover so the label beside it stays readable */
+.mk.pic{--ps:clamp(20px,calc(8px + 7.5px * var(--z,1.6)),38px);width:var(--ps);height:var(--ps)}
+.mk.pic.enemy{--ps:clamp(22px,calc(10px + 8px * var(--z,1.6)),42px)}
+.mapinner .mk.pic img{object-fit:contain;transform:none;image-rendering:auto}
+.mk.pic:hover,.mk.pic.hl{transform:translate(-50%,-50%) scale(1.12)}
+.mlabel.bait{transform:translate(calc(clamp(20px,calc(8px + 7.5px * var(--z,1.6)),38px) * .5 + 7px),-50%)}
+.mk.pic:hover{z-index:3}
+.mlabel{z-index:4}
+/* picture markers: whole-pixel sizes and a solid 2px ring (crisp); bait a bit bigger zoomed out, enemies smaller */
+.mk.pic{--ps:round(clamp(26px,calc(14px + 6px * var(--z,1.6)),38px),2px);border-width:2px}
+.mk.pic.enemy{--ps:round(clamp(24px,calc(12px + 5.5px * var(--z,1.6)),34px),2px);border-radius:7px}
+.mlabel.bait{transform:translate(calc(var(--lbl,26px) * .5 + 7px),-50%)}
+.mapinner{--lbl:round(clamp(26px,calc(14px + 6px * var(--z,1.6)),38px),2px)}
+.mk.pic.enemy{width:var(--ps);height:var(--ps)}
+
+/* marker info card (shares the catch card's frame) */
+.mpop{width:300px}
+.mapinner .mk{cursor:pointer}
+.cardinner .mpop img.mpop-pic{width:48px;height:48px;object-fit:contain;border-radius:8px;background:radial-gradient(circle at 50% 42%,#fbf8ef,#d8d1bf 70%,#b9b09a);flex:none}
+.mpop-ico{width:40px;height:40px;border-radius:9px;display:grid;place-items:center;flex:none;border:2px solid #fff}
+.mpop-ico svg{width:24px;height:24px;fill:none;stroke:#fff;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.mpop-ico svg .fill{fill:#fff;stroke:none}
+.mpop-cat{font:600 10.5px var(--font-mono);color:var(--pc);text-transform:uppercase;letter-spacing:.06em}
+.mpop-sec{border-top:1px solid rgba(255,255,255,.07);padding:7px 0 2px;display:grid;gap:4px}
+.mpop-sec p{margin:2px 0 0;line-height:1.4}
+.mpop-tip{color:#bbf7d0}
+.mpop-row{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.mpop-row span{color:var(--muted);font:500 11px var(--font-mono)}
+.mpop-row b{font-weight:600;text-align:right}
+.mpop-row b small{color:var(--muted);font-weight:500}
+.mpop-muted{color:var(--muted);display:block}
+.mpop-bait{display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:start}
+.cardinner .mpop .mpop-bait img{width:30px;height:30px;object-fit:contain;border-radius:6px;background:radial-gradient(circle at 50% 42%,#fbf8ef,#d8d1bf 70%,#b9b09a)}
+.mpop-bait>div{display:grid;gap:1px}
+.mpop-bait b{font:700 13px var(--font-display)}
+.mpop-score{font:600 12px var(--font-mono);color:#6ee7a0}
+.mpop-score small{color:var(--muted);font-weight:500}
+.mpop-species{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12px}
+.mpop-species .t-m{color:#5fd4c6}
+.mpop-species .t-l{color:var(--gold)}
+.gc-tiles{grid-template-columns:1.2fr repeat(5,minmax(0,1fr))}
+
+/* value curve in the catch card (like gonefishing.gg/fish-curves) with our size bands */
+.vcurve{margin:2px 0 8px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.07)}
+.vcurve svg{display:block;cursor:crosshair}
+.vc-line{fill:none;stroke:var(--gold);stroke-width:2;stroke-linejoin:round}
+.vc-dot{fill:var(--pc);stroke:#fff;stroke-width:2}
+.vc-drop{stroke:var(--pc);stroke-width:1.5;stroke-dasharray:2 2}
+.vc-cross{stroke:rgba(255,255,255,.35);stroke-dasharray:2 2}
+.vc-hdot{fill:var(--panel);stroke:var(--gold);stroke-width:1.5}
+.vc-axis{stroke:rgba(255,255,255,.2)}
+.vc-tick{fill:var(--muted);font:500 9.5px var(--font-mono)}
+.vc-band{font:700 9px var(--font-mono);text-transform:uppercase;letter-spacing:.04em}
+.vc-cap{font:500 11px var(--font-mono);color:var(--muted);margin-top:2px}
+.vc-cap b{color:var(--ink)}
+.vc-cap b.gold{color:var(--gold)}
+
+/* expected gambling return (season-wide odds) */
+.gc-exp{fill:none;stroke:rgba(255,255,255,.55);stroke-width:1.5;stroke-dasharray:4 3}
+.gc-etick{stroke:rgba(255,255,255,.75);stroke-width:1.5;stroke-dasharray:2 1.5}
+.gc-expect{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 0 6px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.gc-expect b{color:var(--ink)}
+.gc-expect b.gold{color:var(--gold)}
+.jwtoggle{display:inline-flex;align-items:center;gap:6px;font:600 12px var(--font-display);color:var(--ink);cursor:pointer;white-space:nowrap;user-select:none}
+.jwtoggle input{accent-color:var(--accent);width:14px;height:14px;margin:0}
+.jwtoggle.compact{font-size:10.5px;color:var(--muted);gap:4px}
+.vcurve{display:flex;flex-direction:column}
+.vc-gamble{order:3;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:3px;font:500 11px var(--font-mono);color:var(--muted)}
+.vc-gamble b{color:var(--ink)}
+.vc-gamble b.gold{color:var(--gold)}
+.vc-gamble b.up,.gc-expect b.up{color:var(--ok)}
+.vc-gamble b.down,.gc-expect b.down{color:var(--bad)}
+.gc-tiles .gc-wrap small{white-space:normal}
+/* explanation (left, takes the room) + Jeremy Wade checkbox (right, its own width) */
+.gc-expect{flex-wrap:nowrap;align-items:flex-start}
+.gc-expect>span{flex:1;min-width:0;line-height:1.45}
+.gc-expect>.jwtoggle{flex:none;padding:3px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg)}
+.vg-txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.vc-gamble .jwtoggle{flex:none}
+/* wider catch card; the caption lines never wrap (big numbers are cut with … instead of pushing the layout) */
+.cpop:not(.mpop){width:340px}
+.vc-cap{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:16px;line-height:16px}
+.vc-gamble{height:18px}
+.sb-jw{flex:none;font:800 11px var(--font-mono);letter-spacing:.06em;color:#2a1405;background:linear-gradient(160deg,#f6b892,#c8693a);border-radius:5px;padding:2px 7px;box-shadow:0 0 0 1px rgba(0,0,0,.4)}
+.jwtoggle.detected{opacity:.9}
+.jwtoggle.detected input{cursor:default}
+.jwtoggle small{color:var(--muted);font-weight:500}
+
+/* size band explainer */
+.szhelp{position:relative;display:inline-flex}
+.szq{width:16px;height:16px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:none;color:var(--muted);font:700 10px var(--font-mono);cursor:pointer;display:grid;place-items:center;padding:0}
+.szq:hover,.szq[aria-expanded="true"]{color:var(--ink);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,transparent)}
+.szpop{position:absolute;top:22px;right:-8px;z-index:20;width:330px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:10px 12px;box-shadow:0 12px 30px rgba(0,0,0,.6);font-size:12px;line-height:1.4;cursor:default;text-align:left}
+.szp-title{font:700 13px var(--font-display)}
+.szp-how{margin:4px 0 8px;color:var(--muted)}
+.szp-how b{color:var(--ink)}
+.szp-t{width:100%;border-collapse:collapse}
+.szp-t td{padding:3px 4px;vertical-align:middle}
+.szp-t td.n{text-align:right;font-family:var(--font-mono);white-space:nowrap;color:var(--muted)}
+.szp-t tr.on td{background:rgba(255,255,255,.06)}
+.szp-t tr.on td.n{color:var(--ink)}
+.szp-this{margin:8px 0 0}
+.vc-lbl{font:700 9.5px var(--font-mono);text-transform:uppercase;letter-spacing:.06em;color:var(--accent);margin-right:2px}
+.szp-pct{font:600 11.5px var(--font-mono);color:var(--ink);white-space:nowrap}
+.szp-m{color:var(--muted);font-size:11.5px}
+.cl-pct{font:600 10.5px var(--font-mono);color:var(--muted);white-space:nowrap}
+.sz.rec.alltime{background:linear-gradient(135deg,#5a1338,#4a1530);color:#ffd1ea;box-shadow:0 0 0 1px rgba(244,114,182,.45)}
+/* full log: percentile column after weight */
+.cl-row{grid-template-columns:128px minmax(110px,150px) 56px minmax(150px,1fr) 124px 78px 72px minmax(90px,130px) 58px 92px}
+.cl-pctc{color:var(--muted)}
+/* fish names keep priority over their badges in the log */
+.cl-fish{overflow:hidden}
+.cl-fish b{flex:0 0 auto;max-width:65%}
+.cl-fish .sz,.cl-fish .tier{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gc.gc-wide{width:min(1260px,100%)}
+
+/* links to gonefishing.gg species pages */
+.fishlink{color:inherit;text-decoration:none;display:inline-flex;align-items:baseline;gap:4px}
+.fishlink svg{fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;opacity:0;transition:opacity .12s;flex:none;align-self:center}
+.fishlink:hover{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+.fishlink:hover svg,.cpop .fishlink svg{opacity:.7}
+.cl-row .fishlink,.fc-name .fishlink{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+/* crisp badges: whole-pixel text size and line height */
+.sz,.tier{font-size:10px;line-height:16px;height:16px;display:inline-flex;align-items:center;-webkit-font-smoothing:antialiased;letter-spacing:.03em}
+/* "?" sits in the chart's top-left corner, beside the axis labels */
+.vcurve{position:relative}
+.vc-help{position:absolute;left:0;top:0;z-index:2}
+.szq{width:16px;height:16px;line-height:14px;font-size:10px;-webkit-font-smoothing:antialiased}
+.vc-help .szpop{left:0;right:auto;top:20px}
+.vc-help{top:2px}
+/* badges never wrap (the "all-time" one broke onto two lines) */
+.sz,.tier{white-space:nowrap}
+/* full log: "#" (season leaderboard position) and percentile columns */
+.cl-row{grid-template-columns:128px minmax(110px,150px) 56px minmax(150px,1fr) 124px 72px 78px 72px minmax(90px,130px) 58px 92px}
+.cl-rank{color:var(--muted)}
+/* sortable log headers */
+.cl-sort{display:inline-flex;align-items:center;gap:4px;border:0;background:none;color:inherit;font:inherit;text-transform:inherit;letter-spacing:inherit;padding:0;cursor:pointer;min-width:0;white-space:nowrap}
+.cl-sort.n{justify-content:flex-end}
+.cl-sort i{font-style:normal;font-size:9px;opacity:.35}
+.cl-sort:hover{color:var(--ink)}
+.cl-sort:hover i{opacity:.7}
+.cl-sort.on{color:var(--accent)}
+.cl-sort.on i{opacity:1}
+.cl-hint{font:500 11px var(--font-mono);color:var(--muted)}
+
+/* full log v3: wider window, type / season # / overall # columns, band + percentile together, compact bait */
+.gc.gc-wide{width:min(1400px,100%)}
+.cl-row{column-gap:8px;grid-template-columns:106px 128px 48px minmax(150px,1fr) 84px 84px 86px 84px 132px 64px 128px 52px 80px}
+.cl-row .cl-span3{grid-column:span 3}
+.cl-type{display:flex;align-items:center;min-width:0}
+.cl-pctc{display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden;color:var(--muted)}
+.cl-pctc .mono{font-family:var(--font-mono);font-size:12px}
+.cl-bait b{font-weight:700;color:var(--ink);margin-right:2px}
+.cl-rank .sz.rec{font-size:10px}
+.cl-pic{width:48px}
+/* percentile cell: number in a fixed right-aligned slot, then the size tag (tags line up) */
+.cl-pnum{flex:none;width:50px;text-align:right;color:var(--ink)}
+/* log columns: … Weight | Season # | Season % | Overall # | Overall % | Gold … */
+.gc.gc-wide{width:min(1480px,100%)}
+.cl-row{grid-template-columns:104px 124px 48px minmax(140px,1fr) 80px 84px 66px 134px 84px 66px 64px 124px 52px 80px}
+.cl-row .cl-span2{grid-column:span 2}
+/* log: fish column sized to the longest name (Giant Mekong Catfish, 130px); colour = type, hover names it */
+.cl-row{grid-template-columns:104px 124px 48px 136px 80px 84px 134px 84px 66px 64px 124px 52px 80px}
+.gc.gc-wide{width:min(1340px,100%)}
+.cl-fish b{max-width:none;cursor:default}
+.cl-fish b.t-c{color:var(--ink)}
+.cl-fish b.t-m{color:#5fd4c6}
+.cl-fish b.t-l{color:var(--gold)}
+.cl-fish b.t-my{color:var(--special)}
+
+/* leaderboard window */
+.gc.lbm{width:min(760px,100%)}
+.lbm-title{display:flex;align-items:center;gap:10px}
+.lbm-title img{width:64px;height:28px;object-fit:contain}
+.lbm-tools{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+.lbm-sub{flex:1;font-size:12.5px;color:var(--muted)}
+.lbm-sub b{color:var(--ink)}
+.lbm-out{font:600 12px var(--font-display);color:var(--accent);text-decoration:none;white-space:nowrap}
+.lbm-out:hover{text-decoration:underline}
+.lbm-loading{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.5}}
+.lbm-list{display:grid}
+.lbm-row{display:grid;grid-template-columns:56px minmax(0,1fr) 150px 96px 150px 22px;align-items:center;gap:10px;padding:5px 8px;border-bottom:1px solid rgba(255,255,255,.05);font-size:13px}
+.lbm-row.me{background:color-mix(in srgb,var(--accent) 18%,transparent);box-shadow:inset 3px 0 var(--accent);border-radius:6px}
+.lbm-rank{font:700 14px var(--font-mono);color:var(--muted);text-align:right}
+.lbm-row.me .lbm-rank{color:var(--accent)}
+.lbm-who{display:flex;align-items:center;gap:8px;min-width:0}
+.lbm-who img,.lbm-who i{width:24px;height:24px;border-radius:5px;flex:none;object-fit:cover;background:var(--bg)}
+.lbm-who b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.lbm-map{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;white-space:nowrap}
+.lbm-map .md{margin:0}
+.lbm-jw{font-size:9.5px;padding:1px 5px}
+.lbm-w{font:700 13px var(--font-mono);text-align:right}
+.lbm-when{font:500 11.5px var(--font-mono);color:var(--muted);text-align:right;white-space:nowrap}
+.lbm-link{color:var(--muted);text-decoration:none;text-align:center}
+.lbm-link:hover{color:var(--accent)}
+/* rank opens the leaderboard */
+.lbopen{border:0;background:none;color:var(--muted);font:500 10.5px var(--font-mono);padding:0;text-align:left;cursor:pointer}
+.lbopen:hover{color:var(--accent);text-decoration:underline}
+.lbopen span{color:var(--accent)}
+button.lbbadge{border:0;cursor:pointer}
+button.lbbadge:hover{filter:brightness(1.2)}
+.cl-lb{cursor:pointer}
+.cl-lb:hover{color:var(--accent)}
+/* the leaderboard's title and tabs stay put while the list scrolls to the catch */
+.lbm .lbm-head{position:sticky;top:-14px;z-index:3;background:var(--panel);margin:-14px -16px 6px;padding:14px 16px 8px;border-bottom:1px solid var(--line)}
+.lbm .lbm-head .lbm-tools{margin-bottom:0}
+/* log: Rarity column left of the fish */
+.cl-row{grid-template-columns:104px 124px 92px 48px 136px 80px 84px 134px 84px 66px 64px 124px 52px 80px}
+.gc.gc-wide{width:min(1430px,100%)}
+.tier.my{color:var(--special);background:color-mix(in srgb,var(--special) 20%,transparent)}
+.cl-type .tier{margin-left:0}
+/* feed day header: one line, no date; stats shorten with … instead of wrapping */
+.fday{white-space:nowrap;flex-wrap:nowrap}
+.fday-d,.fday .md{flex:none}
+.fdaystats{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}

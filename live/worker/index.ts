@@ -10,13 +10,13 @@ interface Env { ASSETS: Fetcher; DB: D1Database }
 
 const UPSTREAM = "https://gonefishing.gg/api/";
 const UA = "GONE Fishing session tracker (+https://github.com/El-Bad/gone-fishing-guide)";
-const ALLOW = /^(player\/|catch\/\d+$|liveview\/recent|livegamble\/recent|seasons|challenges)/;
+const ALLOW = /^(player\/|catch\/\d+$|liveview\/recent|livegamble\/recent|leaderboard$|species$|seasons|challenges)/;
 
 /** seconds to cache each kind of response at the edge */
 function ttl(path: string): number {
-  if (/^catch\/\d+$/.test(path)) return 7 * 86400;   // a catch never changes
+  if (/^catch\/\d+$/.test(path)) return 6 * 3600;    // the catch itself never changes, but its ranks move as fish are caught
   if (path.startsWith("player/search")) return 300;
-  if (path.startsWith("seasons") || path.startsWith("challenges")) return 600;
+  if (path.startsWith("seasons") || path.startsWith("challenges") || path.startsWith("leaderboard") || path.startsWith("species")) return 600;
   return 15;                                          // profiles, catch logs, recent feed
 }
 
@@ -59,14 +59,14 @@ export default {
 };
 
 /**
- * /gf-img/<File>.png?w=64|96|128: a fish picture from gonefishing.gg, resized by its own image service (a few KB
+ * /gf-img/<File>.png?w=64|96|128: a fish picture (/gf-img/bait/<File>.png: a bait picture) from gonefishing.gg, resized by its own image service (a few KB
  * of webp instead of a 0.5 MB png) and cached at the edge for a month.
  */
 async function fishImage(url: URL, ctx: ExecutionContext): Promise<Response> {
-  const file = url.pathname.slice("/gf-img/".length);
+  const m = url.pathname.slice("/gf-img/".length).match(/^(?:(bait)\/)?([A-Za-z0-9]{2,48}\.(?:png|PNG))$/);
   const w = url.searchParams.get("w") ?? "128";
-  if (!/^[A-Za-z0-9]{2,40}\.png$/.test(file) || !["64", "96", "128"].includes(w)) return new Response("Not a fish image", { status: 404 });
-  const upstream = `https://gonefishing.gg/_next/image?url=${encodeURIComponent(`/images/Fish/${file}`)}&w=${w}&q=75`;
+  if (!m || !["64", "96", "128"].includes(w)) return new Response("Not a fish or bait image", { status: 404 });
+  const upstream = `https://gonefishing.gg/_next/image?url=${encodeURIComponent(`/images/${m[1] ? "Bait" : "Fish"}/${m[2]}`)}&w=${w}&q=75`;
   const cache = caches.default;
   const key = new Request(upstream, { method: "GET" });
   const hit = await cache.match(key);

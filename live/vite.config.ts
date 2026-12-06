@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 
 // gonefishing.gg's API sends no CORS headers, so the dev server relays it under /gf-api.
 // Read-only allow-list: only what this app uses (profiles, catch logs, single catches, the live catch stream).
-const ALLOW = /^\/gf-api\/(player\/|catch\/\d+$|liveview\/recent|livegamble\/recent|seasons|challenges)/;
+const ALLOW = /^\/gf-api\/(player\/|catch\/\d+$|liveview\/recent|livegamble\/recent|leaderboard\?|species\?|seasons|challenges)/;
 
 export default defineConfig({
   plugins: [react()],
@@ -22,8 +22,8 @@ export default defineConfig({
         target: "https://gonefishing.gg",
         changeOrigin: true,
         rewrite: (p) => {
-          const m = p.match(/^\/gf-img\/([A-Za-z0-9]{2,40}\.png)\?w=(64|96|128)$/);
-          return m ? `/_next/image?url=${encodeURIComponent(`/images/Fish/${m[1]}`)}&w=${m[2]}&q=75` : "/404";
+          const m = p.match(/^\/gf-img\/(?:(bait)\/)?([A-Za-z0-9]{2,48}\.(?:png|PNG))\?w=(64|96|128)$/);
+          return m ? `/_next/image?url=${encodeURIComponent(`/images/${m[1] ? "Bait" : "Fish"}/${m[2]}`)}&w=${m[3]}&q=75` : "/404";
         },
         headers: { "User-Agent": "GONE Fishing field guide (local session tracker)", Accept: "image/webp,image/png" },
       },

@@ -5,6 +5,7 @@ import type { Catch, Member } from "../session";
 import { fmt, lb } from "../util";
 import { catchGold } from "../value";
 import { useModal } from "./GambleChart";
+import { CatchLink } from "./FishLink";
 import { OverlayScroll } from "./OverlayScroll";
 
 /** What was caught: every species with how many, its share of the catch, weight and gold. Filter by player. */
@@ -78,7 +79,7 @@ export function FishChart({ catches, members, initial, onClose }: { catches: Cat
 Biggest ${lb(r.best.weight)} by ${name(r.best.pid)}
 Caught by ${[...r.who.entries()].sort((a, b) => b[1] - a[1]).map(([p, n]) => `${name(p)} ×${n}`).join(", ")}`}>
                   {img ? <img className="fc-pic" src={img} alt="" loading="lazy" /> : <span className="fc-pic" />}
-                  <span className={`fc-name t-${tier ?? "c"}`}>{r.fish}</span>
+                  <span className={`fc-name t-${tier ?? "c"}`}><CatchLink id={r.best.id} fish={r.fish} /></span>
                   <span className="fc-bar"><i style={{ width: `${(v / max) * 100}%` }} /></span>
                   <span className="fc-n"><b>{r.n}</b>×</span>
                   <span className="fc-p">{Math.round((r.n / total) * 100)}%</span>

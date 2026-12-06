@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Gamble, Member } from "../session";
 import { fmt, hm } from "../util";
 import { signed } from "../valueMode";
+import { expectedMult, sampleOf, useJW, winChance } from "../gambleOdds";
+import { JWToggle } from "./JWToggle";
 import { OverlayScroll } from "./OverlayScroll";
 
 /**
@@ -11,6 +13,9 @@ import { OverlayScroll } from "./OverlayScroll";
  */
 export function GambleChart({ gambles, members, initial, onClose }: { gambles: Gamble[]; members: Record<string, Member>; initial: string | null; onClose: () => void }) {
   const [who, setWho] = useState<string | null>(initial);
+  const [unit, setUnit] = useState<Unit>("gold");
+  const jw = useJW();
+  const em = expectedMult(jw); // season-wide average return on a gamble (×1.62 normal)
   useModal(onClose);
 
   const players = useMemo(() => {
@@ -41,20 +46,32 @@ export function GambleChart({ gambles, members, initial, onClose }: { gambles: G
         <div className="gc-tiles">
           <div className="gc-hero"><b>{st.n ? `${Math.round(st.rate * 100)}%` : "—"}</b><small>win rate · {st.won} won, {st.n - st.won} lost</small></div>
           <div><b className={st.net >= 0 ? "up" : "down"}>{signed(st.net, 0)}g</b><small>net gold</small></div>
+          <div className="gc-wrap" title="Net gold as a share of the gold put in (the fishes' value before gambling)"><b className={st.roi >= 0 ? "up" : "down"}>{st.n ? `${signed(st.roi, 1)}%` : "—"}</b><small>return · expected {em >= 1 ? "+" : ""}{fmt((em - 1) * 100, 0)}% on {fmt(st.staked, 0)}g</small></div>
           <div><b>{st.best ? <span className="up">{signed(st.best.after - st.best.before, 0)}g</span> : "—"}</b><small>{st.best ? `best · ${st.best.fish}` : "best"}</small></div>
           <div><b>{st.worst ? <span className="down">{signed(st.worst.after - st.worst.before, 0)}g</span> : "—"}</b><small>{st.worst ? `worst · ${st.worst.fish}` : "worst"}</small></div>
           <div><b>{st.n ? `${signed(st.avgPct, 0)}%` : "—"}</b><small>average change</small></div>
         </div>
 
         {list.length === 0 ? <p className="hint">No gambles {who ? `by ${name(who)} ` : ""}this session.</p> : <>
-          <h3 className="eyebrow">Running total{who ? ` · ${name(who)}` : ""}</h3>
-          <RunningTotal list={list} name={name} />
-          <h3 className="eyebrow">Each gamble · above the line won, below lost</h3>
-          <Bars list={list} name={name} />
+          <div className="gc-expect">
+            <span>Expected from {fmt(sampleOf(jw).sample, 0)} {jw ? "Jeremy Wade " : ""}gambles by {sampleOf(jw).players} players this season: <b>{Math.round(winChance(jw) * 100)}% win</b>, average return <b className={em >= 1 ? "up" : "down"}>{em >= 1 ? "+" : ""}{fmt((em - 1) * 100, 0)}%</b>
+              {list.length > 0 && <> · on these gambles that's <b className="gold">{signed(st.staked * (em - 1), 0)}g</b> expected vs <b className={st.net >= 0 ? "up" : "down"}>{signed(st.net, 0)}g</b> actual</>}</span>
+            <JWToggle />
+          </div>
+          <div className="fc-head">
+            <h3 className="eyebrow">Running total{who ? ` · ${name(who)}` : ""}{unit === "pct" ? " · as % of gold staked so far" : ""}</h3>
+            <div className="seg sm" role="group" aria-label="Show as">
+              <button aria-pressed={unit === "gold"} onClick={() => setUnit("gold")}>Gold</button>
+              <button aria-pressed={unit === "pct"} onClick={() => setUnit("pct")} title="Relative to the value put in">% of stake</button>
+            </div>
+          </div>
+          <RunningTotal list={list} name={name} unit={unit} em={em} />
+          <h3 className="eyebrow">Each gamble · above the line won, below lost{unit === "pct" ? " · % change in value" : ""}</h3>
+          <Bars list={list} name={name} unit={unit} em={em} />
         </>}
 
         <table className="t gc-table">
-          <thead><tr><th>Player</th><th className="n">Gambles</th><th className="n">Won</th><th className="n">Win rate</th><th className="n">Net</th><th className="n">Best</th></tr></thead>
+          <thead><tr><th>Player</th><th className="n">Gambles</th><th className="n">Won</th><th className="n">Win rate</th><th className="n">Staked</th><th className="n">Got back</th><th className="n">Net</th><th className="n" title="Net as a share of the gold staked">Return</th><th className="n">Best</th></tr></thead>
           <tbody>
             {players.map((p) => (
               <tr key={p.pid} className={who === p.pid ? "on" : undefined} onClick={() => setWho(who === p.pid ? null : p.pid)} title="Show only this player">
@@ -62,13 +79,18 @@ export function GambleChart({ gambles, members, initial, onClose }: { gambles: G
                 <td className="n">{p.n}</td>
                 <td className="n">{p.won}</td>
                 <td className="n">{Math.round(p.rate * 100)}%</td>
+                <td className="n">{fmt(p.staked, 0)}g</td>
+                <td className="n">{fmt(p.returned, 0)}g</td>
                 <td className={`n ${p.net >= 0 ? "up" : "down"}`}>{signed(p.net, 0)}g</td>
+                <td className={`n ${p.roi >= 0 ? "up" : "down"}`}>{signed(p.roi, 1)}%</td>
                 <td className="n">{p.best ? `${signed(p.best.after - p.best.before, 0)}g` : "—"}</td>
               </tr>
             ))}
             {players.length > 1 && (
               <tr className="tot"><td>Everyone</td><td className="n">{gambles.length}</td><td className="n">{stat(gambles).won}</td><td className="n">{Math.round(stat(gambles).rate * 100)}%</td>
-                <td className={`n ${stat(gambles).net >= 0 ? "up" : "down"}`}>{signed(stat(gambles).net, 0)}g</td><td /></tr>
+                <td className="n">{fmt(stat(gambles).staked, 0)}g</td><td className="n">{fmt(stat(gambles).returned, 0)}g</td>
+                <td className={`n ${stat(gambles).net >= 0 ? "up" : "down"}`}>{signed(stat(gambles).net, 0)}g</td>
+                <td className={`n ${stat(gambles).roi >= 0 ? "up" : "down"}`}>{signed(stat(gambles).roi, 1)}%</td><td /></tr>
             )}
           </tbody>
         </table>
@@ -87,19 +109,26 @@ function stat(gs: Gamble[]) {
     n: gs.length, won, rate: gs.length ? won / gs.length : 0, net: gs.reduce((a, g) => a + d(g), 0),
     best: best && d(best) > 0 ? best : null, worst: worst && d(worst) < 0 ? worst : null,
     avgPct: pcts.length ? pcts.reduce((a, b) => a + b, 0) / pcts.length : 0,
+    // what was put in vs what came back: +178g on 10,000g staked is a small win
+    staked: gs.reduce((a, g) => a + g.before, 0), returned: gs.reduce((a, g) => a + g.after, 0),
+    roi: (() => { const st = gs.reduce((a, g) => a + g.before, 0); return st > 0 ? (gs.reduce((a, g) => a + (g.after - g.before), 0) / st) * 100 : 0; })(),
   };
 }
 
 /** while a modal is open: Esc closes it, and the page behind it doesn't scroll */
+const modalStack: object[] = [];
 export function useModal(onClose: () => void) {
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const me = {};
+    modalStack.push(me);
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && modalStack[modalStack.length - 1] === me) onClose(); }; // only the window on top
     addEventListener("keydown", k);
     const html = document.documentElement, prev = [html.style.overflow, document.body.style.overflow, document.body.style.paddingRight];
     const bar = innerWidth - html.clientWidth; // keep the layout from jumping when the scrollbar goes away
     html.style.overflow = "hidden"; document.body.style.overflow = "hidden";
     if (bar > 0) document.body.style.paddingRight = `${bar}px`;
     return () => {
+      modalStack.splice(modalStack.indexOf(me), 1);
       removeEventListener("keydown", k);
       [html.style.overflow, document.body.style.overflow, document.body.style.paddingRight] = prev;
     };
@@ -158,13 +187,25 @@ export function Tip({ x, y, w, children }: { x: number; y: number; w: number; ch
   return <div className="gc-tip" style={{ left: left ? undefined : x + 12, right: left ? w - x + 12 : undefined, top: Math.max(0, y - 10) }}>{children}</div>;
 }
 
-function RunningTotal({ list, name }: { list: Gamble[]; name: (pid: string) => string }) {
+type Unit = "gold" | "pct";
+const show = (v: number, unit: Unit) => (unit === "pct" ? `${signed(v, 1)}%` : `${signed(v, 0)}g`);
+
+function RunningTotal({ list, name, unit, em }: { list: Gamble[]; name: (pid: string) => string; unit: Unit; em: number }) {
   const [ref, w] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
-  const pts = useMemo(() => { let s = 0; return list.map((g) => ({ g, v: (s += g.after - g.before) })); }, [list]);
-  const lo = Math.min(0, ...pts.map((p) => p.v)), hi = Math.max(0, ...pts.map((p) => p.v));
+  // gold: net so far. %: net so far as a share of everything staked so far
+  const pts = useMemo(() => {
+    let net = 0, staked = 0;
+    return list.map((g) => {
+      net += g.after - g.before; staked += g.before;
+      // expected: everything staked so far × the season's average return
+      return { g, v: unit === "pct" ? (staked > 0 ? (net / staked) * 100 : 0) : net, e: unit === "pct" ? (em - 1) * 100 : staked * (em - 1) };
+    });
+  }, [list, unit, em]);
+  const lo = Math.min(0, ...pts.map((p) => Math.min(p.v, p.e))), hi = Math.max(0, ...pts.map((p) => Math.max(p.v, p.e)));
   const ys = ticks(lo, hi);
   const { x, y, t0, t1 } = frame(list, w, Math.min(lo, ys[0]), Math.max(hi, ys[ys.length - 1]));
+  const de = pts.map((p, i) => `${i ? `H${x(p.g.at)}V${y(p.e)}` : `M${x(p.g.at)},${y(0)}V${y(p.e)}`}`).join("");
   // a step line: the total holds until the next gamble
   const d = pts.map((p, i) => `${i ? `H${x(p.g.at)}` : `M${x(p.g.at)},${y(0)}V${y(p.v)}`}${i ? `V${y(p.v)}` : ""}`).join("");
   const last = pts[pts.length - 1];
@@ -177,18 +218,19 @@ function RunningTotal({ list, name }: { list: Gamble[]; name: (pid: string) => s
   const h = hover != null ? pts[hover] : null;
   return (
     <div className="gc-chart" ref={ref}>
-      <svg width={w} height={H} onPointerMove={onMove} onPointerLeave={() => setHover(null)} role="img" aria-label={`Running gamble total, ending at ${signed(last.v, 0)} gold`}>
+      <svg width={w} height={H} onPointerMove={onMove} onPointerLeave={() => setHover(null)} role="img" aria-label={`Running gamble total, ending at ${show(last.v, unit)}`}>
         <Axes w={w} y={y} ys={ys} t0={t0} t1={t1} />
+        <path d={de} className="gc-exp" />
         <path d={d} className="gc-line" />
         <circle cx={x(last.g.at)} cy={y(last.v)} r={4} className="gc-end" />
-        <text x={x(last.g.at) - 6} y={y(last.v) - 9} textAnchor="end" className="gc-lbl">{signed(last.v, 0)}g</text>
+        <text x={x(last.g.at) - 6} y={y(last.v) - 9} textAnchor="end" className="gc-lbl">{show(last.v, unit)}</text>
         {h && <>
           <line x1={x(h.g.at)} x2={x(h.g.at)} y1={PAD.t} y2={H - PAD.b} className="gc-cross" />
           <circle cx={x(h.g.at)} cy={y(h.v)} r={4.5} className="gc-dot" />
         </>}
       </svg>
       {h && <Tip x={x(h.g.at)} y={y(h.v)} w={w}>
-        <b>{signed(h.v, 0)}g</b> total after #{hover! + 1}<br />
+        <b>{show(h.v, unit)}</b> {unit === "pct" ? "of the stake" : "total"} after #{hover! + 1} <small>(expected {show(h.e, unit)})</small><br />
         {name(h.g.pid)} · {h.g.fish} <span className={h.g.after >= h.g.before ? "up" : "down"}>{signed(h.g.after - h.g.before)}g</span><br />
         <small>{clock(h.g.at)}</small>
       </Tip>}
@@ -196,11 +238,12 @@ function RunningTotal({ list, name }: { list: Gamble[]; name: (pid: string) => s
   );
 }
 
-function Bars({ list, name }: { list: Gamble[]; name: (pid: string) => string }) {
+function Bars({ list, name, unit, em }: { list: Gamble[]; name: (pid: string) => string; unit: Unit; em: number }) {
   const [ref, w] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
-  const ds = list.map((g) => g.after - g.before);
-  const lo = Math.min(0, ...ds), hi = Math.max(0, ...ds);
+  const ds = list.map((g) => (unit === "pct" ? (g.before > 0 ? ((g.after - g.before) / g.before) * 100 : 0) : g.after - g.before));
+  const es = list.map((g) => (unit === "pct" ? (em - 1) * 100 : g.before * (em - 1)));
+  const lo = Math.min(0, ...ds, ...es), hi = Math.max(0, ...ds, ...es);
   const ys = ticks(lo, hi);
   const { y, t0, t1 } = frame(list, w, Math.min(lo, ys[0]), Math.max(hi, ys[ys.length - 1]));
   // evenly spaced in time order (gambles bunch up; spacing by time would overlap them)
@@ -222,14 +265,15 @@ function Bars({ list, name }: { list: Gamble[]; name: (pid: string) => string })
             <g key={g.id} onPointerEnter={() => setHover(i)}>
               <rect x={cx(i) - slot / 2} y={PAD.t} width={slot} height={H - PAD.t - PAD.b} fill="transparent" />
               <path d={path} className={`gc-bar ${d >= 0 ? "won" : "lost"}${hover === i ? " hot" : ""}`} />
+              <line x1={cx(i) - bw / 2 - 1} x2={cx(i) + bw / 2 + 1} y1={y(es[i])} y2={y(es[i])} className="gc-etick" />
             </g>
           );
         })}
       </svg>
       {h && <Tip x={cx(hover!)} y={y(Math.max(0, ds[hover!]))} w={w}>
-        <b className={ds[hover!] >= 0 ? "up" : "down"}>{signed(ds[hover!])}g</b> {h.before > 0 ? `(${signed((ds[hover!] / h.before) * 100, 0)}%)` : ""}<br />
+        <b className={h.after >= h.before ? "up" : "down"}>{signed(h.after - h.before)}g</b> {h.before > 0 ? `(${signed(((h.after - h.before) / h.before) * 100, 0)}%)` : ""}<br />
         {name(h.pid)} · {h.fish}<br />
-        <small>{fmt(h.before, 1)}g → {fmt(h.after, 1)}g · {clock(h.at)}</small>
+        <small>{fmt(h.before, 1)}g → {fmt(h.after, 1)}g · expected {unit === "pct" ? `${signed(es[hover!], 0)}%` : `${signed(es[hover!], 1)}g`} · {clock(h.at)}</small>
       </Tip>}
     </div>
   );

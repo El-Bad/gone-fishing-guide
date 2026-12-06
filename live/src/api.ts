@@ -45,6 +45,12 @@ const throttled = <T,>(fn: () => Promise<T>, urgent = false) => new Promise<T>((
   pump();
 });
 
+/** one leaderboard catch */
+export interface LeaderEntry { id: number; fishtype: string; weight: number; jw?: boolean; created_at: string; playername?: string; map?: string; avatar?: string; profile_id?: number | string }
+
+/** notified with a catch's season ranks whenever its details are fetched */
+export const rankListeners: ((id: number, r: { sp: number | null; spTotal: number | null; all: number | null; allTotal: number | null }) => void)[] = [];
+
 // ---- catch detail cache: IndexedDB (catches never change, so entries are kept until pruned)
 const CACHE_MAX = 40000;
 const cache = new Map<number, CatchDetail | null>();
@@ -93,6 +99,9 @@ async function detailOf(id: number, urgent = false): Promise<CatchDetail | null>
         mult: [c.fishwhisperer, c.hotspot, c.beerbonus, c.daybonus, c.goldenmult, c.doubloonmultiplier].reduce((a: number, x: unknown) => a * (Number(x) > 0 ? Number(x) : 1), 1) * (c.jw ? JW_MULT : 1),
       };
       remember(id, d);
+      // the same response carries the catch's season ranks: hand them to whoever listens (catchRanks.ts)
+      const ranks = { sp: +c.fish_type_rank || null, spTotal: +c.fish_type_total || null, all: +c.weight_rank || null, allTotal: +c.total_catches || null };
+      rankListeners.forEach((f) => f(id, ranks));
       return d;
     } catch (e) {
       if (String(e).includes("404")) remember(id, null); // id gap (deleted/cheated entry)
@@ -141,4 +150,16 @@ export const api = {
   gambles: async (id: string) =>
     (await get<{ gambles?: { allGambles?: ApiGamble[]; recentGambles?: ApiGamble[] } }>(`player/${encodeURIComponent(id)}?include=gambles&t=${Math.floor(Date.now() / 30_000)}`)).gambles?.allGambles ?? [],
   gambleStream: () => new EventSource(BASE + "livegamble/recent/stream"),
+  seasons: () => get<{ seasons: { season_number: number }[] }>("seasons"),
+  /** a catch's ranks this season: among its species and among every catch (fresh, not the long-lived detail cache) */
+  catchRanks: async (id: number) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const c: any = (await get<{ catch: unknown }>(`catch/${id}`)).catch;
+    return { sp: +c.fish_type_rank || null, spTotal: +c.fish_type_total || null, all: +c.weight_rank || null, allTotal: +c.total_catches || null };
+  },
+  /** every species this season: catch totals, average/min/max weight */
+  speciesStats: () => get<{ data: { species: { fishType: string; totalCatches: number; averageWeight: number; maxWeight: number }[] } }>("species?limit=500"),
+  /** leaderboard search (matches fish or player names), heaviest first, one season at a time */
+  leaderSearch: (q: string, season: number, limit = 120, offset = 0) =>
+    get<{ entries: LeaderEntry[] }>(`leaderboard?view=search&limit=${limit}&offset=${offset}&q=${encodeURIComponent(q)}&season=${season}`),
 };

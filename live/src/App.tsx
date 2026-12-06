@@ -8,9 +8,11 @@ import { Sessions } from "./components/Sessions";
 import { MapView } from "./components/MapView";
 import { GroupTotals } from "./components/Totals";
 import { CatchLog } from "./components/CatchLog";
+import { SessionBar } from "./components/SessionBar";
+import { setDetectedJW } from "./gambleOdds";
 import { OverlayScroll } from "./components/OverlayScroll";
 import { createPortal } from "react-dom";
-import { clock, sessionWhen, useNow } from "./util";
+import { sessionWhen, useNow } from "./util";
 
 export function App() {
   const s = useSession();
@@ -74,6 +76,13 @@ export function App() {
     if (id) setPicked(id);
     setSpot({ match: "gambl", n: Date.now() });
   }, []);
+  // Jeremy Wade difficulty, from the catches on screen that have their details (most of them, once loaded)
+  const jwDetected = useMemo(() => {
+    const known = catches.filter((c) => c.jw != null);
+    if (known.length < 2) return null;
+    return known.filter((c) => c.jw).length > known.length / 2;
+  }, [catches]);
+  useEffect(() => setDetectedJW(jwDetected), [jwDetected]);
   const mapCatches = useMemo(() => catches.filter((c) => mapId(c.map) === map), [catches, map]);
   const [feedOpen, setFeedOpen] = useState(() => localStorage.getItem("gfl-feed") !== "0");
   const toggleFeed = () => setFeedOpen((o) => { localStorage.setItem("gfl-feed", o ? "0" : "1"); return !o; });
@@ -90,12 +99,18 @@ export function App() {
 
   // a live session: a crew catch in the last 45 minutes (the app's session break)
   const liveNow = current.some((c) => now - c.at < 45 * 60_000);
+  // a session goes live while you're looking at an old one: switch to live, once per live session
+  // (if you go back to the old one, it stays put)
+  useEffect(() => {
+    if (!liveNow) return;
+    // remember every live session seen, so only one that started since is new
+    const key = `gfl-autolive:${s.meId}`, mark = String(s.sessionStart);
+    if (localStorage.getItem(key) === mark) return;
+    localStorage.setItem(key, mark);
+    if (s.viewId) void session.view(null);
+  }, [liveNow, s.viewId, s.sessionStart, s.meId]);
   const [showPlayers, setShowPlayers] = useState(false);
   const me = s.members[s.meId];
-  const statusPill = s.status === "live" ? <span className="pill live"><i />Live · {s.ratePerMin} catches/min game-wide</span>
-    : s.status === "reconnecting" ? <span className="pill warn"><i />Reconnecting…</span>
-    : s.status === "error" ? <span className="pill warn"><i />{s.error}</span>
-    : <span className="pill"><i />Loading…</span>;
 
   if (!s.meId) return <PlayerPicker />;
 
@@ -103,30 +118,23 @@ export function App() {
     <>
       {picking && <PlayerPicker onClose={() => setPicking(false)} />}
       <div className="screen">
-        <header className="top">
-          <div className="brand" title="Live data from the public gonefishing.gg API. Crewmates are found by matching your map and in-game day; positions and depth come from each catch's details. Unofficial fan tool."><b>GONE Fishing</b><span>Session tracker · data from <a href="https://gonefishing.gg" target="_blank" rel="noreferrer">gonefishing.gg</a></span></div>
-          {statusPill}
-          <div className="sess">
-            {viewRec && <span className="pill viewing" title="A past session is showing instead of the live one">
-              <i />Viewing {sessionWhen(viewRec.start, viewRec.end)}
-              <button className="btn" onClick={() => void session.view(null)}>Back to live</button>
-            </span>}
-            <span className="eyebrow">Session since {clock(s.sessionStart)}{s.sessionMode === "auto" ? " (auto)" : ""}</span>
-            {s.myMap && <span className="eyebrow">· {me?.name ?? "You"}: {s.myMap.replace(/^The /, "")}, day {s.myDay}</span>}
-            <button className="btn" onClick={() => session.newSession("manual")} title="Only count catches from now on">New session</button>
-            {s.sessionMode === "manual" && <button className="btn ghost" onClick={() => session.newSession("auto")} title="Start from your first catch after your last 45-minute break">Auto</button>}
-            <a className="btn ghost" href="/guide/index.html" title="GONE Fishing field guide: every fish, bait, map and threat">Field guide</a>
-            <button className="btn ghost" onClick={() => setPicking(true)} title="Track a different player">Switch player</button>
-          </div>
-        </header>
         <div className="stage">
           <div className="mapcol">
-            <MapView key={map} map={map} catches={mapCatches} members={members} spot={spot} focusId={focus} selected={sel}
-              insetLeft={feedOpen ? 420 : 0}
+            <MapView key={map} map={map} catches={mapCatches} members={members} spot={spot} gambles={gambles} focusId={focus} selected={sel}
+              insetLeft={feedOpen ? 420 : 0} toolsLeft={feedOpen ? 420 : 150}
               stats={<GroupTotals catches={sel ? catches.filter((c) => c.pid === sel) : catches} gambles={sel ? gambles.filter((g) => g.pid === sel) : gambles} allCatches={catches} allGambles={gambles} selected={sel} members={members} start={viewRec?.start ?? s.sessionStart} now={viewRec ? viewRec.end : now} label={`${sel ? `${members[sel]?.name} this session` : viewRec ? `Session of ${sessionWhen(viewRec.start, viewRec.end)}` : "Whole group this session"}${included.length ? ` + ${included.length} past` : ""}`} />}
               overlay={<Feed catches={catches} gambles={gambles} members={members} selected={sel} onPick={pick} open={feedOpen} onToggle={toggleFeed} onExpand={() => setLogOpen(true)} onGamble={showGambling} />}
               tabs={(Object.keys(MAPS) as MapId[]).map((id) => ({ id, name: MAPS[id].name, color: MAPS[id].color, on: id === map, count: perMap.get(id) ?? 0, here: id === here, pick: () => { setPicked(id); setSpot(null); } }))} />
           </div>
+          <div className="sidecol">
+          {/* the only navigation: field guide + you (click to track someone else) */}
+          <nav className="topnav" aria-label="App">
+            <SessionBar viewRec={viewRec} catches={catches} now={now} jw={jwDetected} />
+            <a className="btn ghost" href="/guide/index.html" title="GONE Fishing field guide: every fish, bait, map and threat">Field guide</a>
+            <button className="mebtn" onClick={() => setPicking(true)} title={`Tracking ${me?.name ?? "you"} · click to track a different player`}>
+              {me?.avatar ? <img src={me.avatar} alt="" referrerPolicy="no-referrer" /> : <span>{(me?.name ?? "?").charAt(0).toUpperCase()}</span>}
+            </button>
+          </nav>
           <OverlayScroll className="sidewrap" bodyClassName="side">
             {/* playing now: players first. Not playing: past sessions first; viewing one shows its players */}
             {viewRec ? <>
@@ -142,6 +150,7 @@ export function App() {
               <p className="hint sidenote">No one in your crew has caught a fish in the last 45 minutes. Players and crew detection come back with the next catch. <button className="link" onClick={() => setShowPlayers(true)}>Show players now</button></p>
             </>}
           </OverlayScroll>
+          </div>
         </div>
       </div>
 

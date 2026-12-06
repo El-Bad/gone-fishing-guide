@@ -17,10 +17,25 @@ for (const line of block("FISH_RAW").split("\n")) {
   const [name, , avg, best, val, maps, tier] = line.split("|");
   if (name) FISH[name] = { name, value: +val, avgLb: +avg, bestLb: +best, maps: maps.split(""), tier: tier as Tier };
 }
+// the field guide's object/array tables (data.js is this repo's own file): bait notes and tiers, threats
+const guide = new Function(`${dataSrc}; return { BAIT_NOTES, BAIT_TIERS, THREATS };`)() as {
+  BAIT_NOTES: Record<string, string>;
+  BAIT_TIERS: { t: string; lo: number; hi: number; d: string }[];
+  THREATS: { n: string; map: string; tnt: string; when?: string; how: string; tip: string }[];
+};
+export const BAIT_NOTES = guide.BAIT_NOTES;
+export const BAIT_TIERS = guide.BAIT_TIERS;
+export const THREATS = guide.THREATS;
+/** bait facts: value (score), catches recorded with it, species it has caught, maps it's used on */
+export interface BaitInfo { name: string; score: number; catches: number; species: number; maps: number; tier?: { t: string; d: string }; note?: string }
+export const BAIT: Record<string, BaitInfo> = {};
 export const BAIT_SCORE: Record<string, number> = {};
 for (const line of block("BAIT_RAW").split("\n")) {
-  const [name, score] = line.split("|");
-  if (name) BAIT_SCORE[name.toLowerCase()] = +score;
+  const [name, score, catches, species, maps] = line.split("|");
+  if (!name) continue;
+  BAIT_SCORE[name.toLowerCase()] = +score;
+  const tier = BAIT_TIERS.find((t) => +score >= t.lo && +score <= t.hi);
+  BAIT[name.toLowerCase()] = { name, score: +score, catches: +catches, species: +species, maps: +maps, ...(tier ? { tier: { t: tier.t, d: tier.d } } : {}), ...(BAIT_NOTES[name] ? { note: BAIT_NOTES[name] } : {}) };
 }
 export const tierLabel = (fish: string) => {
   const f = FISH[fish];

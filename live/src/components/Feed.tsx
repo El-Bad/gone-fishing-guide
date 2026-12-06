@@ -4,11 +4,12 @@ import { OverlayScroll } from "./OverlayScroll";
 import { fishImg } from "../fishImage";
 import { FISH, MAPS, mapId, tierLabel } from "../gameData";
 import type { Catch, Gamble, Member } from "../session";
-import { clock, dateFmt, fmt, lb } from "../util";
-const MD = { month: "short", day: "numeric" } as const;
+import { clock, fmt, lb } from "../util";
 import { catchGold, gambleNet, sumGold } from "../value";
 import { signed } from "../valueMode";
-import { sizeOf } from "../size";
+import { sizeOfRanked } from "../size";
+import { useCatchRanks } from "../catchRanks";
+import { useRecordRank } from "../records";
 
 const tierKey = (fish: string) => {
   const f = FISH[fish];
@@ -48,7 +49,11 @@ export function Feed({ catches, gambles, members, selected, onPick, open, onTogg
     return out;
   }, [list]);
 
-  if (!open) return <button className="feedpill" onClick={onToggle} title="Show the catch feed">Catch feed · {list.length}</button>;
+  if (!open) return (
+    <button className="feedpill" onClick={onToggle} title="Show the catch feed">
+      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5" /></svg>Catch feed <small>{list.length}</small>
+    </button>
+  );
 
   return (
     <div className="feed" role="log" aria-label="Catch feed" aria-live="polite">
@@ -59,7 +64,9 @@ export function Feed({ catches, gambles, members, selected, onPick, open, onTogg
         <button className="fexpand" onClick={onExpand} title="Open the full catch log: every detail, filters and sorting">
           <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true"><path d="M7.5 1.5h4v4M5.5 11.5h-4v-4M11.5 1.5 7.5 5.5M1.5 11.5l4-4" /></svg>Full log
         </button>
-        <button className="fclose" onClick={onToggle} title="Hide the feed">✕</button>
+        <button className="fcollapse" onClick={onToggle} title="Collapse the feed" aria-label="Collapse the feed">
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M7.5 2.5 4 6l3.5 3.5" /></svg>
+        </button>
       </div>
       <OverlayScroll className="fitemswrap" bodyClassName="fitems">
         {list.length === 0 && <p className="hint">Waiting for the first catch…</p>}
@@ -70,10 +77,11 @@ export function Feed({ catches, gambles, members, selected, onPick, open, onTogg
           return (
             <section key={g.key} className="fgroup">
               <h4 className="fday">
-                {g.sid && <span className="fpast" title="From a past session">{dateFmt(MD).format(g.items[0].at)}</span>}
-                <span>Day {g.day}</span>
+                <span className="fday-d">Day {g.day}</span>
                 {mid && <span className="md" style={{ background: MAPS[mid].color }}>{MAPS[mid].code}</span>}
-                <span className="fdaystats">{cs.length} fish · {lb(cs.reduce((a, c) => a + c.weight, 0))} · ≈{gold(sumGold(cs))}{gs.length > 0 && <> · <span className={gambleNet(gs) >= 0 ? "up" : "down"}>{signed(gambleNet(gs))}g gambled</span></>}</span>
+                <span className="fdaystats" title={`${cs.length} fish · ${lb(cs.reduce((a, c) => a + c.weight, 0))} · ≈${gold(sumGold(cs))}${gs.length ? ` · ${signed(gambleNet(gs), 0)}g from ${gs.length} gambles` : ""}`}>
+                  {cs.length} fish · {lb(cs.reduce((a, c) => a + c.weight, 0))} · ≈{gold(sumGold(cs))}{gs.length > 0 && <> · <span className={gambleNet(gs) >= 0 ? "up" : "down"}>{signed(gambleNet(gs), 0)}g gambled</span></>}
+                </span>
               </h4>
               {g.items.map((it) => it.kind === "catch"
                 ? <FeedRow key={`c${it.c.id}`} c={it.c} m={members[it.c.pid]} onPick={onPick} />
@@ -89,16 +97,18 @@ export function Feed({ catches, gambles, members, selected, onPick, open, onTogg
 /** fish on the left with its stats under the name; the player on the right with bait and time under their name */
 // rows only re-render when their own catch or player changes ("x ago" updates itself)
 const FeedRow = memo(function FeedRow({ c, m, onPick }: { c: Catch; m?: Member; onPick: (c: Catch) => void }) {
-  const sz = sizeOf(c.fish, c.weight);
+  const known = useCatchRanks(c.id, false); // exact rank when it's already known (no request from the feed)
+  const sz = sizeOfRanked(c.fish, c.weight, known?.sp, known?.spTotal);
+  const rank = useRecordRank(c.fish, c.weight);
   const g = catchGold(c);
   const fresh = c.fresh && Date.now() - c.fresh < 12_000;
   return (
-    <button className={`fi t-${tierKey(c.fish)}${fresh ? " fresh" : ""}`} style={{ ["--pc" as string]: m?.color ?? "#888" }} onClick={() => onPick(c)}
+    <button data-cid={c.id} className={`fi t-${tierKey(c.fish)}${fresh ? " fresh" : ""}`} style={{ ["--pc" as string]: m?.color ?? "#888" }} onClick={() => onPick(c)}
       title={`${c.fish} · ${tierLabel(c.fish)} · ${lb(c.weight)}${sz ? ` (${sz.vsAvg.toFixed(1)}× average, ${Math.round(sz.vsRecord * 100)}% of record)` : ""}${g != null ? ` · ≈${fmt(g, 1)} gold` : ""} · ${clock(c.at)}`}>
       <FishPic name={c.fish} />
       <span className="fl1">
         <b className="fname">{c.fish}</b>
-        {sz && <span className={`sz ${sz.k}`}>{sz.label}</span>}
+        {sz && <span className={`sz ${sz.k}`}>{sz.label}</span>}{rank != null && <span className="sz rec" title={`#${rank.season} ${c.fish} this season on gonefishing.gg (top 100)${rank.all != null ? ` · all-time #${rank.all}` : ""}`}>record #{rank.season}{rank.all != null && " ★"}</span>}
       </span>
       <span className="fl2">
         <span className="fw">{lb(c.weight)}</span>
