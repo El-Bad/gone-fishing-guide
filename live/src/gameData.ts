@@ -79,8 +79,12 @@ export interface ValueSpot {
 export type SpotTier = "gold" | "silver" | "bronze";
 /** one bait class's summary: its average gold per hour and best baits */
 export interface ValueTier { tier: SpotTier; label: string; avg: number; catches: number; players: number; baits: MapValue["baits"] }
+/** where one bait gets used: the areas holding most of its catches, how it pays (gold/h) and how deep catches are there */
+export interface BaitArea { x: number; y: number; poly: [number, number][][]; n: number; players: number; gph: number | null; depth: number | null }
+export interface BaitUse { tier: SpotTier; score: number; n: number; players: number; gph: number | null; depth: number | null; areas: BaitArea[] }
 export interface MapValue {
-  tiers?: ValueTier[]; avg: number; catches: number; players: number; hours: number; built: string; spots: ValueSpot[];
+  tiers?: ValueTier[];
+  baitAreas?: Record<string, BaitUse>; avg: number; catches: number; players: number; hours: number; built: string; spots: ValueSpot[];
   baits: { b: string; gph: number; lift: number; n: number; players: number; avg: number }[];
   /** how far the layer reaches, in % of the map picture (people fish out past its east/south edges) */
   ext?: [number, number, number, number] }

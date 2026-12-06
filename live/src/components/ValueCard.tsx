@@ -64,18 +64,40 @@ export function ValueCard({ s, v, onClose }: { s: ValueSpot; v: MapValue; onClos
 }
 
 /** what's shown in the corner while the spots layer is on: what the colours mean, and each tier's best baits */
-export function ValueLegend({ v }: { v: MapValue }) {
-  const tiers = v.tiers ?? [{ tier: "gold" as const, label: "All bait", avg: v.avg, catches: v.catches, players: v.players, baits: v.baits }];
+export function ValueLegend({ v, bait, onBait }: { v: MapValue; bait: string | null; onBait: (b: string | null) => void }) {
+  const uses = Object.entries(v.baitAreas ?? {});
+  // a tier shows if it has spots data or any bait with usage areas (silver may have baits but too few catches for spots yet)
+  const LABEL = { gold: "Top bait (200+)", silver: "Big bait (100-199)", bronze: "Animal bait (60-99)" } as const;
+  const tiers = v.tiers
+    ? (["gold", "silver", "bronze"] as const).flatMap((t) => {
+        const x = v.tiers!.find((y) => y.tier === t);
+        return x ? [x] : uses.some(([, u]) => u.tier === t) ? [{ tier: t, label: LABEL[t], avg: 0, catches: 0, players: 0, baits: [] }] : [];
+      })
+    : [{ tier: "gold" as const, label: "All bait", avg: v.avg, catches: v.catches, players: v.players, baits: v.baits }];
+  const sel = bait ? v.baitAreas?.[bait] : null;
   return (
     <div className="maplegend vlegend">
       <b>Best spots</b>
-      <small>Outlined: areas where people make 25%+ more gold per hour than usual with that class of bait. Click one for its best bait.</small>
+      <small>Outlined: the best areas for each class of bait (25%+ above its usual gold per hour). Click one for details; click a bait to see where it gets used.</small>
       {tiers.map((t) => (
         <div key={t.tier} className={`vtier t-${t.tier}`}>
-          <div className="vkey"><i /><b>{TIER_NAME[t.tier]}</b><span>{t.label}</span><small>avg {fmt(t.avg, 0)} g/h</small></div>
-          {t.baits.length > 0 && <div className="vtb">{t.baits.slice(0, 3).map((b) => <span key={b.b}>{b.b === "?" ? "No bait" : b.b} <b>{fmt(b.gph, 0)}</b></span>)}</div>}
+          <div className="vkey"><i /><b>{TIER_NAME[t.tier]}</b><span>{t.label}</span><small>{t.avg ? `avg ${fmt(t.avg, 0)} g/h` : "too few catches for spots yet"}</small></div>
+          <div className="vtb">
+            {uses.filter(([, u]) => u.tier === t.tier).sort((a, b) => (b[1].gph ?? 0) - (a[1].gph ?? 0)).map(([b, u]) => (
+              <button key={b} className={bait === b ? "on" : ""} aria-pressed={bait === b} onClick={() => onBait(bait === b ? null : b)}
+                title={`${b}: where it gets used (${fmt(u.n, 0)} catches by ${u.players} players)${u.gph ? ` · ≈${fmt(u.gph, 0)} gold/h` : ""}${u.depth != null ? ` · catches usually ${fmt(u.depth, 0)} deep` : ""} · click to outline it on the map`}>
+                {b}{u.gph ? <b>{u.gph >= 1000 ? `${(u.gph / 1000).toFixed(1)}k` : u.gph}</b> : null}
+              </button>
+            ))}
+          </div>
         </div>
       ))}
+      {sel && bait && (
+        <div className="vsel">
+          <b>{bait}</b> <span>score ≈{sel.score} · {fmt(sel.n, 0)} catches, {sel.players} players{sel.gph ? ` · ≈${fmt(sel.gph, 0)} g/h` : ""}{sel.depth != null ? ` · usually ${fmt(sel.depth, 0)} deep` : ""}</span>
+          <small>Dashed outlines: where 75% of its catches happen.</small>
+        </div>
+      )}
       <small>{fmt(v.catches, 0)} catches by {v.players} players · gold per hour</small>
     </div>
   );

@@ -149,6 +149,9 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
   const TIER_ORDER: SpotTier[] = ["bronze", "silver", "gold"]; // drawn bottom to top
   const spots = useMemo(() => (value?.spots ?? []).map((sp, i) => ({ sp, i })).filter(({ sp }) => !sp.tier || tiers.includes(sp.tier))
     .sort((a, b) => TIER_ORDER.indexOf(a.sp.tier ?? "gold") - TIER_ORDER.indexOf(b.sp.tier ?? "gold")), [value, tiers]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [useBait, setUseBait] = useState<string | null>(null); // a bait whose usage areas are outlined
+  useEffect(() => setUseBait(null), [map]);
+  const use = useBait ? value?.baitAreas?.[useBait] : null;
   const tierName = (t?: SpotTier) => (t === "silver" ? "Silver" : t === "bronze" ? "Bronze" : "Gold");
   const cats = useMemo(() => Object.keys(MK).filter((k) => markers.some((m) => m.c === k)), [markers]);
   const baits = useMemo(() => {
@@ -367,8 +370,17 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
                 <path key={i} className={`t-${sp.tier ?? "gold"}${vpop === i ? " on" : ""}`} d={sp.poly.map((r) => `M${r.map(([x, y]) => `${x} ${y}`).join("L")}Z`).join("")}
                   onClick={() => setVpop(vpop === i ? null : i)}><title>{`${tierName(sp.tier)} spot #${sp.rank}: ≈${sp.gph} gold/hour${sp.baits[0] ? ` · best bait ${sp.baits[0].b}` : ""}`}</title></path>
               ))}
+              {use && use.areas.map((a, i) => (
+                <path key={`u${i}`} className={`buse t-${use.tier}`} d={a.poly.map((r) => `M${r.map(([x, y]) => `${x} ${y}`).join("L")}Z`).join("")} />
+              ))}
             </svg>
           )}
+          {showValue && use && use.areas.map((a, i) => (
+            <span key={`ul${i}`} className={`buselbl t-${use.tier}`} style={{ left: `${a.x}%`, top: `${a.y}%` }}
+              title={`${useBait}: ${a.n} catches by ${a.players} players here${a.gph ? ` · ≈${a.gph} gold/h` : ""}${a.depth != null ? ` · usually ${a.depth} deep` : ""}`}>
+              {useBait}<small>{a.n} · {a.gph ? `${a.gph >= 1000 ? `${(a.gph / 1000).toFixed(1)}k` : a.gph}/h` : "?"}{a.depth != null ? ` · ↓${a.depth >= 1000 ? `${(a.depth / 1000).toFixed(1)}k` : a.depth}` : ""}</small>
+            </span>
+          ))}
           {showValue && spots.map(({ sp, i }) => (
             <button key={i} className={`vspot t-${sp.tier ?? "gold"}${vpop === i ? " on" : ""}`} style={{ left: `${sp.x}%`, top: `${sp.y}%` }}
               title={`${tierName(sp.tier)} spot #${sp.rank}: ≈${sp.gph} gold/hour${sp.baits[0] ? ` · best bait ${sp.baits[0].b}` : ""}`} onClick={() => setVpop(vpop === i ? null : i)}>
@@ -471,7 +483,7 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
         {(showValue || (finder && info?.depthBands)) && (
           <div className="maplegends" style={{ left: (toolsLeft ?? insetLeft) + 10 }}>
             {finder && info?.depthBands && <DepthLegend bands={info.depthBands} title={depthMode === "typical" && info.depthGrid?.layers ? "Depth: usual catch" : "Depth: bottom"} />}
-            {showValue && <ValueLegend v={value} />}
+            {showValue && <ValueLegend v={value} bait={useBait} onBait={setUseBait} />}
           </div>
         )}
         <div className="mapctl">

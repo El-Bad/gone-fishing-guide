@@ -15,8 +15,10 @@ Method
 - smoothed over ~2% of the map; only places with enough fishing nearby count.
 - spots: areas where people make at least 25% more than they usually do, outlined; kept if the catches inside the
   outline (30+, from 4+ players, 30+ min of fishing) confirm it. For each, the baits that did best inside it.
-- three tiers, each its own analysis on the catches made with that class of bait (the catch's own bait score):
-  gold = 60+ (big fish bite), silver = 25-59, bronze = under 25 (no bait recorded: overall only). "Best" is within the tier.
+- three tiers, each its own analysis on the catches made with that class of bait (by the bait's usual score):
+  gold = 200+ (chopped heart / XL, ragdolls), silver = 100-199 (Human, Walrus...), bronze = 60-99 (Capybara, Gorilla,
+  Ant Eater...). Bait under 60 (Minnow, Worm...) is left out of the tiers. "Best" is within the tier.
+- where each bait gets used: for every tiered bait with 30+ catches from 4+ players, the areas holding 75% of its catches.
 
 Adds "value" (outlined gold spots + best baits) to source/maps/maps.json."""
 import json, sys, math
@@ -73,11 +75,22 @@ for r in rows:
     if not (EXT[0] <= px < EXT[2] and EXT[1] <= py < EXT[3]):
         continue
     gap = r.get("gap")
-    sc = r.get("baitscore")
     C.append(dict(pid=str(r["profile_id"]), fish=r["fishtype"], bait=r.get("bait") or "?", gold=g * (r.get("cavebonus") or 1),
-                  tier=None if sc is None or not r.get("bait") else "bronze" if sc < 25 else "silver" if sc < 60 else "gold",  # no bait recorded: no tier
+                  score=r.get("baitscore"), depth=r.get("depth"),
                   t=gap if gap is not None and 5 <= gap <= 480 else None, x=px, y=py,
                   gear=(r.get("linelevel") or 0) + (r.get("rodlevel") or 0) + (r.get("sinkerlevel") or 0)))
+# bait tiers by what the bait usually scores (a Gorilla is a Gorilla even on a lucky catch):
+# gold 200+ (chopped heart / XL, ragdolls), silver 100-199 (Human, Walrus, chopped large), bronze 60-99 (Capybara, Gorilla,
+# Ant Eater, Cassowary...). Under 60 (Minnow, Worm, Bull Frog...) isn't in any tier: nobody farms gold with it.
+def tier_of(score):
+    return None if score is None else "gold" if score >= 200 else "silver" if score >= 100 else "bronze" if score >= 60 else None
+scores = defaultdict(list)
+for c in C:
+    if c["bait"] != "?" and c["score"] is not None:
+        scores[c["bait"]].append(c["score"])
+BAIT_SCORE = {b: float(np.median(v)) for b, v in scores.items() if len(v) >= 10}
+for c in C:
+    c["tier"] = None if c["bait"] == "?" else tier_of(BAIT_SCORE.get(c["bait"], c["score"]))
 cap = float(np.percentile([c["gold"] for c in C], 99.5))
 for c in C:
     c["gold"] = min(c["gold"], cap)
@@ -194,15 +207,59 @@ def analyze(C, tier, bar=1.25, min_n=30, min_players=4, per_player=True):
 
 
 # gold: every catch with bait worth 60+ (big fish bite); silver: 25-59; bronze: under 25 or no bait
-TIERS = {"gold": "Top bait (60+)", "silver": "Mid bait (25-59)", "bronze": "Basic bait (under 25)"}  # catches with no bait recorded count only in "all"
+TIERS = {"gold": "Top bait (200+)", "silver": "Big bait (100-199)", "bronze": "Animal bait (60-99)"}  # under 60 / no bait: only in "all"
 # lower-tier bait is fished more thinly and everywhere: a slightly lower bar (15% above that tier's average) finds its best areas
-# basic-bait players mostly stay put, so comparing them with themselves hides their spot: bronze uses the tier average
-res = {t: analyze([c for c in C if c["tier"] == t], t, *((1.25, 30, 4, True) if t == "gold" else (1.15, 25, 3, t == "silver"))) for t in TIERS}
+# thinner tiers get a slightly lower bar (15% above that tier's average)
+res = {t: analyze([c for c in C if c["tier"] == t], t, *((1.25, 30, 4, True) if t == "gold" else (1.15, 25, 3, True))) for t in TIERS}
+
+
+# ---- where each bait gets used: the areas holding most of its catches (75% of them), with how it pays and how deep there
+def bait_areas(b, cs):
+    D = np.zeros((NY, NX))
+    for c in cs:
+        D[cell_of(c)] += 1
+    Ds = gaussian_filter(D, N * .012)
+    vals = np.array([Ds[cell_of(c)] for c in cs])
+    thr = np.percentile(vals, 25)  # density level that keeps the densest 75% of its catches
+    lab, nlab = label(binary_erosion(binary_dilation((Ds >= thr) & (Ds > 0), iterations=2), iterations=2))
+    groups = defaultdict(list)
+    for c in cs:
+        k_ = lab[cell_of(c)]
+        if k_: groups[k_].append(c)
+    areas = []
+    for k_, g in sorted(groups.items(), key=lambda kv: -len(kv[1]))[:5]:
+        if len(g) < 8:
+            continue
+        m = (lab == k_).astype(np.uint8)
+        rings, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        poly = [[to_pct(x + .5, y + .5) for x, y in cv2.approxPolyDP(r, 1.2, True)[:, 0, :]] for r in rings if cv2.contourArea(r) >= 12]
+        if not poly:
+            continue
+        dist = distance_transform_edt(m); iy, ix = np.unravel_index(np.argmax(dist), dist.shape)
+        t = [c for c in g if c["t"]]; secs = sum(c["t"] for c in t)
+        deps = [c["depth"] for c in g if c["depth"] is not None]
+        x, y = to_pct(ix + .5, iy + .5)
+        areas.append({"x": x, "y": y, "poly": poly, "n": len(g), "players": len({c["pid"] for c in g}),
+                      "gph": round(sum(c["gold"] for c in t) / secs * 3600) if secs > 300 else None, "depth": round(float(np.median(deps))) if deps else None})
+    t = [c for c in cs if c["t"]]; secs = sum(c["t"] for c in t)
+    deps = [c["depth"] for c in cs if c["depth"] is not None]
+    return {"tier": cs[0]["tier"], "score": round(BAIT_SCORE.get(b, 0)), "n": len(cs), "players": len({c["pid"] for c in cs}),
+            "gph": round(sum(c["gold"] for c in t) / secs * 3600) if secs > 600 else None, "depth": round(float(np.median(deps))) if deps else None, "areas": areas}
+
+
+by_bait = defaultdict(list)
+for c in C:
+    if c["tier"]:
+        by_bait[c["bait"]].append(c)
+BAITS = {b: bait_areas(b, cs) for b, cs in by_bait.items() if len(cs) >= 30 and len({c["pid"] for c in cs}) >= 4}
+BAITS = {b: v for b, v in BAITS.items() if v["areas"]}
+print("bait areas:", ", ".join(f"{b} {len(v['areas'])}" for b, v in sorted(BAITS.items(), key=lambda kv: -kv[1]["n"])))
 everything = analyze(C, "all")
 mj = ROOT / "source/maps/maps.json"
 allm = json.loads(mj.read_text(encoding="utf8"))
 allm.setdefault(gid, {})["value"] = {**everything, "built": __import__("time").strftime("%Y-%m-%d"), "ext": EXT,
     "spots": [sp for t in TIERS if res[t] for sp in res[t]["spots"]],
-    "tiers": [{"tier": t, "label": TIERS[t], **{k: res[t][k] for k in ("avg", "catches", "players", "baits")}} for t in TIERS if res[t]]}
+    "tiers": [{"tier": t, "label": TIERS[t], **{k: res[t][k] for k in ("avg", "catches", "players", "baits")}} for t in TIERS if res[t]],
+    "baitAreas": BAITS}
 mj.write_text(json.dumps(allm, separators=(",", ":")), encoding="utf8")
 print("wrote maps.json")

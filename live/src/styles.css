@@ -1296,3 +1296,15 @@ button.lbbadge:hover{filter:brightness(1.2)}
 .vtier .vkey span{color:var(--muted);font-size:11px}
 .vtb{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:11px;padding-left:22px}
 .vtb b{font:700 11px var(--font-mono);color:var(--vc)}
+
+/* where a bait gets used (picked in the best-spots legend) */
+.vareas path.buse{fill:color-mix(in srgb,var(--vb) 14%,transparent);stroke:var(--vc);stroke-width:2px;stroke-dasharray:6 4;pointer-events:none}
+.buselbl{position:absolute;z-index:2;transform:translate(-50%,-50%);pointer-events:auto;display:grid;justify-items:center;padding:2px 7px;border-radius:6px;background:rgba(8,12,14,.88);border:1px solid var(--vc);color:#fff;font:700 11px var(--font-display);white-space:nowrap}
+.buselbl small{font:600 10px var(--font-mono);color:var(--vc)}
+.vtb button{border:1px solid rgba(255,255,255,.15);background:transparent;color:#e5ebe8;border-radius:999px;padding:1px 7px;font-size:11px;cursor:pointer;display:inline-flex;gap:4px;align-items:baseline}
+.vtb button:hover{border-color:var(--vc)}
+.vtb button.on{background:color-mix(in srgb,var(--vb) 35%,transparent);border-color:var(--vc)}
+.vtb{gap:3px 4px}
+.vsel{border-top:1px solid rgba(255,255,255,.1);padding-top:5px;display:grid;gap:2px;font-size:11px}
+.vsel b{font:700 12px var(--font-display)}
+.vlegend{width:300px;max-height:60vh;overflow:auto}
