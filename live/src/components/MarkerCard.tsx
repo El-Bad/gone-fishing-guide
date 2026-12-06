@@ -1,18 +1,18 @@
 import { useRef } from "react";
 import { usePixelSnap } from "./FishLink";
-import { FISH, type Marker } from "../gameData";
+import type { Marker } from "../gameData";
 import { baitInfosFor, enemyImgFor, enemyInfo } from "../mapImages";
-import type { Catch, Gamble, Member } from "../session";
-import { fmt, lb } from "../util";
+import type { Gamble } from "../session";
+import { fmt } from "../util";
 import { gambleNet } from "../value";
 import { signed } from "../valueMode";
 import { MarkerIcon } from "./MapIcons";
 
 const CAT: Record<string, string> = { structure: "Structure", custom: "Shop", vehicle: "Vehicle", bait: "Bait spawn", enemy: "Enemy spawn", depth: "Deepest water" };
 
-/** Info card for a map marker: what the field guide knows about it, plus what was caught near it. */
-export function MarkerCard({ m, kind, near, gambles, members, onClose }: {
-  m: Marker; kind: string; near: Catch[]; gambles: Gamble[]; members: Record<string, Member>; onClose: () => void;
+/** Info card for a map marker: what the field guide knows about it. */
+export function MarkerCard({ m, kind, gambles, onClose }: {
+  m: Marker; kind: string; gambles: Gamble[]; onClose: () => void;
 }) {
   const below = m.y < 30;
   const cardRef = useRef<HTMLDivElement>(null);
@@ -22,9 +22,6 @@ export function MarkerCard({ m, kind, near, gambles, members, onClose }: {
   const enemy = m.c === "enemy" ? enemyInfo(m.l) : null;
   const pic = m.c === "enemy" ? enemyImgFor(m.l) : baits[0]?.img ?? null;
   const isPool = /gambl/i.test(m.l);
-  // catches near this spot this session
-  const best = near.reduce<Catch | null>((a, c) => (!a || c.weight > a.weight ? c : a), null);
-  const species = [...near.reduce((mp, c) => mp.set(c.fish, (mp.get(c.fish) ?? 0) + 1), new Map<string, number>()).entries()].sort((a, b) => b[1] - a[1]);
   const staked = gambles.reduce((a, g) => a + g.before, 0), net = gambleNet(gambles);
   return (
     <div ref={cardRef} className={`cpop mpop${below ? " below" : ""}`} style={{ left: `${m.x}%`, top: `${m.y}%`, ["--pc" as string]: color }} role="dialog" aria-label={m.l}
@@ -77,12 +74,6 @@ export function MarkerCard({ m, kind, near, gambles, members, onClose }: {
           </>}
         </div>
       )}
-
-      <div className="mpop-sec">
-        <div className="mpop-row"><span>Caught nearby</span><b>{near.length ? `${near.length} fish` : "nothing yet"}</b></div>
-        {best && <div className="mpop-row"><span>Biggest</span><b>{best.fish} · {lb(best.weight)} <small>{members[best.pid]?.name}</small></b></div>}
-        {species.length > 0 && <div className="mpop-species">{species.slice(0, 4).map(([f, n]) => <span key={f} className={`t-${FISH[f]?.tier ?? "c"}`}>{f} ×{n}</span>)}</div>}
-      </div>
     </div>
   );
 }

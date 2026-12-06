@@ -333,8 +333,7 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
             })()}
             {mpop != null && markers[mpop] && (() => {
               const mk = markers[mpop];
-              const near = dots.filter((d) => Math.hypot(d.p.x - mk.x, d.p.y - mk.y) < 4).map((d) => d.c);
-              return <MarkerCard m={mk} kind={iconKind(mk)} near={near} gambles={gambles} members={members} onClose={() => setMpop(null)} />;
+              return <MarkerCard m={mk} kind={iconKind(mk)} gambles={gambles} onClose={() => setMpop(null)} />;
             })()}
           </div>
         </div>
