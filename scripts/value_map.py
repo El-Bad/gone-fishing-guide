@@ -15,6 +15,8 @@ Method
 - smoothed over ~2% of the map; only places with enough fishing nearby count.
 - spots: areas where people make at least 25% more than they usually do, outlined; kept if the catches inside the
   outline (30+, from 4+ players, 30+ min of fishing) confirm it. For each, the baits that did best inside it.
+- three tiers, each its own analysis on the catches made with that class of bait (the catch's own bait score):
+  gold = 60+ (big fish bite), silver = 25-59, bronze = under 25 (no bait recorded: overall only). "Best" is within the tier.
 
 Adds "value" (outlined gold spots + best baits) to source/maps/maps.json."""
 import json, sys, math
@@ -71,128 +73,136 @@ for r in rows:
     if not (EXT[0] <= px < EXT[2] and EXT[1] <= py < EXT[3]):
         continue
     gap = r.get("gap")
+    sc = r.get("baitscore")
     C.append(dict(pid=str(r["profile_id"]), fish=r["fishtype"], bait=r.get("bait") or "?", gold=g * (r.get("cavebonus") or 1),
+                  tier=None if sc is None or not r.get("bait") else "bronze" if sc < 25 else "silver" if sc < 60 else "gold",  # no bait recorded: no tier
                   t=gap if gap is not None and 5 <= gap <= 480 else None, x=px, y=py,
                   gear=(r.get("linelevel") or 0) + (r.get("rodlevel") or 0) + (r.get("sinkerlevel") or 0)))
 cap = float(np.percentile([c["gold"] for c in C], 99.5))
 for c in C:
     c["gold"] = min(c["gold"], cap)
-timed = [c for c in C if c["t"]]
-print(f"{len(C)} catches with a place, {len(timed)} timed, {len({c['pid'] for c in C})} players, gold cap {cap:.0f}")
+print(f"{len(C)} catches with a place, {len({c['pid'] for c in C})} players, gold cap {cap:.0f}")
 
-# each player's own gold per hour on this map (needs enough of their timing to count)
-pg, pt = defaultdict(float), defaultdict(float)
-for c in timed:
-    pg[c["pid"]] += c["gold"]; pt[c["pid"]] += c["t"]
-avg_rate = sum(pg.values()) / sum(pt.values()) * 3600
-prate = {p: (pg[p] + avg_rate / 3600 * 1800) / (pt[p] + 1800) * 3600 for p in pg}  # shrunk toward the average (30 min prior)
-print(f"average {avg_rate:.0f} gold/h")
-
-# ---- grid
+# ---- grid (shared by every tier)
 N = 400  # cells per 100% of the picture
 NX, NY = int(N * (EXT[2] - EXT[0]) / 100), int(N * (EXT[3] - EXT[1]) / 100)
 OX, OY = int(-EXT[0] * N / 100), int(-EXT[1] * N / 100)  # where the picture starts in the grid
-G = np.zeros((NY, NX)); TT = np.zeros((NY, NX)); E = np.zeros((NY, NX))  # gold, seconds, expected gold (player's own rate x time)
-for c in timed:
-    i, j = min(NY - 1, int(c["y"] / 100 * N) + OY), min(NX - 1, int(c["x"] / 100 * N) + OX)
-    G[i, j] += c["gold"]; TT[i, j] += c["t"]; E[i, j] += prate[c["pid"]] / 3600 * c["t"]
-sig = N * .02  # ~2% of the map
-Gs, Ts, Es = (gaussian_filter(a, sig) for a in (G, TT, E))
-k = 1 / (2 * math.pi * sig * sig)  # smoothed density -> seconds within ~1 sigma
-prior = 900 * k  # 15 min of average fishing pulls thin areas back toward "average"
-lift = (Gs + prior * avg_rate / 3600) / (Es + prior * avg_rate / 3600)
-hours_near = Ts / k / 3600  # ~hours of fishing within one sigma
-show = np.clip((hours_near - .12) / .35, 0, 1)
-print('hours near: pct of cells >0.12h', round(float((hours_near > .12).mean()) * 100, 1))
-
 img = Image.open(ROOT / f"source/maps/{gid}.webp").convert("RGB").resize((N, N))
 water_ok = np.ones((NY, NX), bool)  # beyond the picture: open sea
 water_ok[OY:OY + N, OX:OX + N] = binary_erosion(np.asarray(img).max(-1) > 7, iterations=1)
-
-
-def rate_of(cs):
-    t = [c for c in cs if c["t"]]
-    if not t: return None, 0
-    secs = sum(c["t"] for c in t)
-    exp = sum(prate[c["pid"]] / 3600 * c["t"] for c in t)
-    g = sum(c["gold"] for c in t)
-    return (g / exp if exp else None), secs
-
-
-# ---- spots: areas where people clearly make more than they usually do (lift >= 1.25, well fished), outlined.
-# Each area's numbers come from the catches inside its outline.
 import cv2
 from scipy.ndimage import label, distance_transform_edt
-mask = (lift >= 1.25) & (show > .4) & water_ok
-mask = binary_erosion(binary_dilation(mask, iterations=2), iterations=2)  # close small gaps, smooth the edge
-lab, nlab = label(mask)
 cell_of = lambda c: (min(NY - 1, int(c["y"] / 100 * N) + OY), min(NX - 1, int(c["x"] / 100 * N) + OX))
-inside = defaultdict(list)
-for c in C:
-    i, j = cell_of(c)
-    if lab[i, j]:
-        inside[lab[i, j]].append(c)
 to_pct = lambda col, row: [round((col - OX) / N * 100, 2), round((row - OY) / N * 100, 2)]
-spots = []
-for k_ in range(1, nlab + 1):
-    cs = inside.get(k_, [])
-    players = {c["pid"] for c in cs}
-    lf, secs = rate_of(cs)
-    if len(cs) < 30 or len(players) < 4 or lf is None or secs < 1800 or lf < 1.15:
-        continue
-    m = (lab == k_).astype(np.uint8)
-    rings, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    poly = []
-    for r in rings:
-        if cv2.contourArea(r) < 20:
+
+
+def analyze(C, tier, bar=1.25, min_n=30, min_players=4, per_player=True):
+    """best areas + best baits for these catches, each measured against the same players' own rate on these catches"""
+    timed = [c for c in C if c["t"]]
+    if len(timed) < 200:
+        return None
+    pg, pt = defaultdict(float), defaultdict(float)
+    for c in timed:
+        pg[c["pid"]] += c["gold"]; pt[c["pid"]] += c["t"]
+    avg_rate = sum(pg.values()) / sum(pt.values()) * 3600
+    prate = {p: (pg[p] + avg_rate / 3600 * 1800) / (pt[p] + 1800) * 3600 for p in pg}  # shrunk toward the average (30 min prior)
+    if not per_player:  # yardstick = the tier's average for everyone (players who never move would cancel out their own spot)
+        prate = {p: avg_rate for p in pg}
+    print(f"[{tier}] {len(C)} catches, {len(timed)} timed, average {avg_rate:.0f} gold/h")
+
+    def rate_of(cs):
+        t = [c for c in cs if c["t"]]
+        if not t: return None, 0
+        secs = sum(c["t"] for c in t)
+        exp = sum(prate[c["pid"]] / 3600 * c["t"] for c in t)
+        g = sum(c["gold"] for c in t)
+        return (g / exp if exp else None), secs
+
+    G = np.zeros((NY, NX)); TT = np.zeros((NY, NX)); E = np.zeros((NY, NX))  # gold, seconds, expected gold (player's own rate x time)
+    for c in timed:
+        i, j = cell_of(c)
+        G[i, j] += c["gold"]; TT[i, j] += c["t"]; E[i, j] += prate[c["pid"]] / 3600 * c["t"]
+    sig = N * .02  # ~2% of the map
+    Gs, Ts, Es = (gaussian_filter(a, sig) for a in (G, TT, E))
+    k = 1 / (2 * math.pi * sig * sig)
+    prior = 900 * k  # 15 min of average fishing pulls thin areas back toward "average"
+    lift = (Gs + prior * avg_rate / 3600) / (Es + prior * avg_rate / 3600)
+    show = np.clip((Ts / k / 3600 - .12) / .35, 0, 1)
+    print(f"  best lift where fished: {float(lift[show > .3].max()) if (show > .3).any() else 0:.2f}, fished cells {float((show > .3).mean()) * 100:.1f}%")
+
+    # areas where people clearly make more than they usually do (lift >= 1.25, well fished), outlined;
+    # each area's numbers come from the catches inside its outline
+    mask = (lift >= bar) & (show > .3) & water_ok
+    mask = binary_erosion(binary_dilation(mask, iterations=2), iterations=2)
+    lab, nlab = label(mask)
+    inside = defaultdict(list)
+    for c in C:
+        i, j = cell_of(c)
+        if lab[i, j]:
+            inside[lab[i, j]].append(c)
+    spots = []
+    for k_ in range(1, nlab + 1):
+        cs = inside.get(k_, [])
+        players = {c["pid"] for c in cs}
+        lf, secs = rate_of(cs)
+        if len(cs) < min_n or len(players) < min_players or lf is None or secs < 1200 or lf < bar - .1:
+            if len(cs) >= 10: print(f"    (skipped area: {len(cs)} catches, {len(players)} players, {secs / 3600:.1f} h, {lf and round(lf, 2)}x)")
             continue
-        r = cv2.approxPolyDP(r, 1.2, True)[:, 0, :]
-        poly.append([to_pct(x + .5, y + .5) for x, y in r])
-    if not poly:
-        continue
-    dist = distance_transform_edt(m)  # the label goes at the point deepest inside the area
-    iy, ix = np.unravel_index(np.argmax(dist), dist.shape)
+        m = (lab == k_).astype(np.uint8)
+        rings, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        poly = [[to_pct(x + .5, y + .5) for x, y in cv2.approxPolyDP(r, 1.2, True)[:, 0, :]] for r in rings if cv2.contourArea(r) >= 20]
+        if not poly:
+            continue
+        dist = distance_transform_edt(m)  # the label goes at the point deepest inside the area
+        iy, ix = np.unravel_index(np.argmax(dist), dist.shape)
+        by = defaultdict(list)
+        for c in cs:
+            by[c["bait"]].append(c)
+        baits = []
+        for b_, bc in by.items():
+            bl, bs = rate_of(bc)
+            if len(bc) >= 8 and bl is not None and bs > 300 and len({c["pid"] for c in bc}) >= 2:
+                baits.append({"b": b_, "gph": round(bl * avg_rate), "n": len(bc), "avg": round(sum(c["gold"] for c in bc) / len(bc))})
+        baits.sort(key=lambda b_: -b_["gph"])
+        fish = defaultdict(float)
+        for c in cs:
+            fish[c["fish"]] += c["gold"]
+        tot = sum(fish.values())
+        x, y = to_pct(ix + .5, iy + .5)
+        spots.append({"tier": tier, "x": x, "y": y, "poly": poly, "gph": round(lf * avg_rate), "lift": round(lf, 2), "n": len(cs), "players": len(players),
+                      "hours": round(secs / 3600, 1), "avg": round(sum(c["gold"] for c in cs) / len(cs)), "baits": baits[:3],
+                      "fish": [{"f": f, "share": round(v / tot, 2)} for f, v in sorted(fish.items(), key=lambda kv: -kv[1])[:4]]})
+    spots.sort(key=lambda s_: -s_["lift"])
+    spots = spots[:6]
+    for k_, s_ in enumerate(spots, 1):
+        s_["rank"] = k_
+        print(f"  #{k_} {s_['x']:.1f}%,{s_['y']:.1f}%  ~{s_['gph']} g/h ({s_['lift']}x)  {s_['n']} catches, {s_['players']} players, {s_['hours']} h  baits: "
+              + ", ".join(f"{b_['b']} {b_['gph']}" for b_ in s_["baits"]) + "  fish: " + ", ".join(f["f"] for f in s_["fish"]))
     by = defaultdict(list)
-    for c in cs:
+    for c in C:
         by[c["bait"]].append(c)
     baits = []
-    for b_, bc in by.items():
+    for b, bc in by.items():
         bl, bs = rate_of(bc)
-        if len(bc) >= 8 and bl is not None and bs > 300 and len({c["pid"] for c in bc}) >= 2:
-            baits.append({"b": b_, "gph": round(bl * avg_rate), "n": len(bc), "avg": round(sum(c["gold"] for c in bc) / len(bc))})
-    baits.sort(key=lambda b_: -b_["gph"])
-    fish = defaultdict(lambda: [0, 0.0])
-    for c in cs:
-        fish[c["fish"]][0] += 1; fish[c["fish"]][1] += c["gold"]
-    top_fish = sorted(fish.items(), key=lambda kv: -kv[1][1])[:4]
-    x, y = to_pct(ix + .5, iy + .5)
-    spots.append({"x": x, "y": y, "poly": poly, "gph": round(lf * avg_rate), "lift": round(lf, 2), "n": len(cs), "players": len(players),
-                  "hours": round(secs / 3600, 1), "avg": round(sum(c["gold"] for c in cs) / len(cs)),
-                  "baits": baits[:3], "fish": [{"f": f, "share": round(v[1] / sum(c["gold"] for c in cs), 2)} for f, v in top_fish]})
-spots.sort(key=lambda s_: -s_["lift"])
-spots = spots[:8]
-for k_, s_ in enumerate(spots, 1):
-    s_["rank"] = k_
-    print(f"#{k_} {s_['x']:.1f}%,{s_['y']:.1f}%  ~{s_['gph']} g/h ({s_['lift']}x)  {s_['n']} catches, {s_['players']} players, {s_['hours']} h, {sum(len(r) for r in s_['poly'])} pts  baits: "
-          + ", ".join(f"{b_['b']} {b_['gph']}" for b_ in s_["baits"]) + "  fish: " + ", ".join(f["f"] for f in s_["fish"]))
+        pl = len({c["pid"] for c in bc})
+        if len(bc) >= 25 and pl >= 3 and bl is not None and bs > 1800:
+            baits.append({"b": b, "gph": round(bl * avg_rate), "lift": round(bl, 2), "n": len(bc), "players": pl, "avg": round(sum(c["gold"] for c in bc) / len(bc))})
+    baits.sort(key=lambda b: -b["gph"])
+    print("  baits:", ", ".join(f"{b['b']} {b['gph']} ({b['n']})" for b in baits[:6]))
+    return {"avg": round(avg_rate), "catches": len(C), "players": len({c["pid"] for c in C}), "hours": round(sum(c["t"] for c in timed) / 3600),
+            "spots": spots, "baits": baits[:6]}
 
-# ---- best baits on the whole map (each player's own rate as the yardstick)
-by = defaultdict(list)
-for c in C:
-    by[c["bait"]].append(c)
-baits = []
-for b, bc in by.items():
-    bl, bs = rate_of(bc)
-    pl = len({c["pid"] for c in bc})
-    if len(bc) >= 25 and pl >= 3 and bl is not None and bs > 1800:
-        baits.append({"b": b, "gph": round(bl * avg_rate), "lift": round(bl, 2), "n": len(bc), "players": pl, "avg": round(sum(c["gold"] for c in bc) / len(bc))})
-baits.sort(key=lambda b: -b["gph"])
-print("baits:", ", ".join(f"{b['b']} {b['gph']} ({b['n']})" for b in baits[:10]))
 
+# gold: every catch with bait worth 60+ (big fish bite); silver: 25-59; bronze: under 25 or no bait
+TIERS = {"gold": "Top bait (60+)", "silver": "Mid bait (25-59)", "bronze": "Basic bait (under 25)"}  # catches with no bait recorded count only in "all"
+# lower-tier bait is fished more thinly and everywhere: a slightly lower bar (15% above that tier's average) finds its best areas
+# basic-bait players mostly stay put, so comparing them with themselves hides their spot: bronze uses the tier average
+res = {t: analyze([c for c in C if c["tier"] == t], t, *((1.25, 30, 4, True) if t == "gold" else (1.15, 25, 3, t == "silver"))) for t in TIERS}
+everything = analyze(C, "all")
 mj = ROOT / "source/maps/maps.json"
 allm = json.loads(mj.read_text(encoding="utf8"))
-allm.setdefault(gid, {})["value"] = {"avg": round(avg_rate), "catches": len(C), "players": len({c["pid"] for c in C}),
-                                     "hours": round(sum(c["t"] for c in timed) / 3600), "built": __import__("time").strftime("%Y-%m-%d"),
-                                     "spots": spots, "baits": baits[:8], "ext": EXT}
+allm.setdefault(gid, {})["value"] = {**everything, "built": __import__("time").strftime("%Y-%m-%d"), "ext": EXT,
+    "spots": [sp for t in TIERS if res[t] for sp in res[t]["spots"]],
+    "tiers": [{"tier": t, "label": TIERS[t], **{k: res[t][k] for k in ("avg", "catches", "players", "baits")}} for t in TIERS if res[t]]}
 mj.write_text(json.dumps(allm, separators=(",", ":")), encoding="utf8")
 print("wrote maps.json")

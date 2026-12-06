@@ -1275,3 +1275,24 @@ button.lbbadge:hover{filter:brightness(1.2)}
 .mapopts .dmode .tg.seg{font-size:11px;padding:3px 8px;border-left:0;border-radius:0}
 .mapopts .dmode .tg.seg:last-child{border-radius:0 999px 999px 0}
 .mapopts .dmode:has(.seg)>.tg:first-child{border-radius:999px 0 0 999px}
+
+/* best spots: gold / silver / bronze (best areas for top, mid and basic bait) */
+.t-gold{--vc:#facc15;--vf:rgba(250,204,21,.28);--vb:#f59e0b}
+.t-silver{--vc:#e2e8f0;--vf:rgba(203,213,225,.24);--vb:#cbd5e1}
+.t-bronze{--vc:#e0965a;--vf:rgba(196,122,58,.28);--vb:#c47a3a}
+.vareas path{fill:var(--vf,rgba(250,204,21,.28));stroke:var(--vc,#facc15)}
+.vareas path:hover,.vareas path.on{fill:color-mix(in srgb,var(--vb,#f59e0b) 45%,transparent);stroke:#fff}
+.vspot{background:var(--vb,#f59e0b)}
+.vspot:hover,.vspot.on{background:var(--vc,#fbbf24)}
+.vrank{background:var(--vb,#f59e0b)}
+.mapopts .vtiers .tg.seg{font-size:11px;padding:3px 8px;border-left:0;border-radius:0;gap:4px}
+.mapopts .vtiers .tg.seg i{background:var(--vb);border-color:#fff}
+.mapopts .vtiers .tg.seg:last-child{border-radius:0 999px 999px 0}
+.mapopts .vtiers:has(.seg)>.tg:first-child{border-radius:999px 0 0 999px}
+.vtier{display:grid;gap:2px;padding-top:4px;border-top:1px solid rgba(255,255,255,.07)}
+.vtier .vkey{display:grid;grid-template-columns:auto auto 1fr auto;gap:6px;align-items:baseline}
+.vtier .vkey i{width:16px;height:10px;border-radius:3px;background:var(--vf);border:2px solid var(--vc);align-self:center}
+.vtier .vkey b{font:700 11.5px var(--font-display);color:var(--vc)}
+.vtier .vkey span{color:var(--muted);font-size:11px}
+.vtb{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:11px;padding-left:22px}
+.vtb b{font:700 11px var(--font-mono);color:var(--vc)}

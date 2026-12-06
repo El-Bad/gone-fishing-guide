@@ -5,26 +5,29 @@ import { baitImgFor } from "../mapImages";
 import { fishImg } from "../fishImage";
 import { fmt } from "../util";
 
-const VCOLOR = "#f59e0b";
+export const TIER_COLOR = { gold: "#f59e0b", silver: "#cbd5e1", bronze: "#c47a3a" } as const;
+const TIER_NAME = { gold: "Gold", silver: "Silver", bronze: "Bronze" } as const;
 
 /** Card for one of the map's best gold spots: how much people make there, with which bait, catching what. */
 export function ValueCard({ s, v, onClose }: { s: ValueSpot; v: MapValue; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   usePixelSnap(ref);
   const pct = Math.round((s.lift - 1) * 100);
+  const tier = s.tier ?? "gold", t = v.tiers?.find((x) => x.tier === tier);
+  const avg = t?.avg ?? v.avg;
   return (
-    <div ref={ref} className={`cpop mpop vpop${s.y < 30 ? " below" : ""}`} style={{ left: `${s.x}%`, top: `${s.y}%`, ["--pc" as string]: VCOLOR }} role="dialog" aria-label={`Gold spot #${s.rank}`}
+    <div ref={ref} className={`cpop mpop vpop${s.y < 30 ? " below" : ""}`} style={{ left: `${s.x}%`, top: `${s.y}%`, ["--pc" as string]: TIER_COLOR[tier] }} role="dialog" aria-label={`${TIER_NAME[tier]} spot #${s.rank}`}
       onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
       <button className="cpop-x" onClick={onClose} aria-label="Close">✕</button>
       <div className="cpop-head">
-        <span className="mpop-ico vrank">#{s.rank}</span>
+        <span className={`mpop-ico vrank t-${tier}`}>#{s.rank}</span>
         <div className="cpop-title">
           <b>≈{fmt(s.gph, 0)} gold / hour</b>
-          <span className="mpop-cat">Gold spot · {pct >= 0 ? "+" : ""}{pct}% vs map average</span>
+          <span className="mpop-cat">{TIER_NAME[tier]} spot{t ? ` · ${t.label.toLowerCase()}` : ""} · {pct >= 0 ? "+" : ""}{pct}% vs usual</span>
         </div>
       </div>
       <div className="mpop-sec">
-        <div className="mpop-row"><span>Map average</span><b>{fmt(v.avg, 0)} g/h</b></div>
+        <div className="mpop-row"><span>{t ? `Map average with ${t.label.toLowerCase().replace(/ \(.*\)/, "")}` : "Map average"}</span><b>{fmt(avg, 0)} g/h</b></div>
         <div className="mpop-row"><span>Average fish here</span><b>{fmt(s.avg, 0)}g</b></div>
         <div className="mpop-row"><span>Based on</span><b>{fmt(s.n, 0)} catches <small>· {s.players} players · {s.hours} h</small></b></div>
       </div>
@@ -55,24 +58,25 @@ export function ValueCard({ s, v, onClose }: { s: ValueSpot; v: MapValue; onClos
           </div>
         </div>
       )}
-      <p className="mpop-muted vnote">Gold per hour for an average player, without beer, day or other bonuses that travel with you. From {fmt(v.catches, 0)} catches by {v.players} players (as of {v.built}).</p>
+      <p className="mpop-muted vnote">Gold per hour for an average player{t ? ` using ${t.label.toLowerCase()}` : ""}, without beer, day or other bonuses that travel with you. From {fmt(t?.catches ?? v.catches, 0)} catches by {t?.players ?? v.players} players (as of {v.built}).</p>
     </div>
   );
 }
 
-/** what's shown in the corner while the gold layer is on: the scale, and the map's best baits overall */
+/** what's shown in the corner while the spots layer is on: what the colours mean, and each tier's best baits */
 export function ValueLegend({ v }: { v: MapValue }) {
+  const tiers = v.tiers ?? [{ tier: "gold" as const, label: "All bait", avg: v.avg, catches: v.catches, players: v.players, baits: v.baits }];
   return (
     <div className="maplegend vlegend">
-      <b>Gold spots</b>
-      <div className="vkey"><i /><span>Areas where people make 25%+ more gold per hour than they usually do. Click one for its best bait.</span></div>
-      <small>Map average ≈{fmt(v.avg, 0)} gold / hour · {fmt(v.catches, 0)} catches, {v.players} players</small>
-      {v.baits.length > 0 && <>
-        <span className="eyebrow">Best bait on this map</span>
-        <ol>
-          {v.baits.slice(0, 5).map((b) => <li key={b.b}><span>{b.b === "?" ? "No bait recorded" : b.b}</span><b>{fmt(b.gph, 0)}</b><small>g/h</small></li>)}
-        </ol>
-      </>}
+      <b>Best spots</b>
+      <small>Outlined: areas where people make 25%+ more gold per hour than usual with that class of bait. Click one for its best bait.</small>
+      {tiers.map((t) => (
+        <div key={t.tier} className={`vtier t-${t.tier}`}>
+          <div className="vkey"><i /><b>{TIER_NAME[t.tier]}</b><span>{t.label}</span><small>avg {fmt(t.avg, 0)} g/h</small></div>
+          {t.baits.length > 0 && <div className="vtb">{t.baits.slice(0, 3).map((b) => <span key={b.b}>{b.b === "?" ? "No bait" : b.b} <b>{fmt(b.gph, 0)}</b></span>)}</div>}
+        </div>
+      ))}
+      <small>{fmt(v.catches, 0)} catches by {v.players} players · gold per hour</small>
     </div>
   );
 }

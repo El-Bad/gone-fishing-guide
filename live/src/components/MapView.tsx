@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { BAIT_SCORE, MAPS, loadMarkers, worldToPct, type MapId, type MapInfo, type Marker } from "../gameData";
+import { BAIT_SCORE, MAPS, loadMarkers, worldToPct, type MapId, type MapInfo, type Marker, type SpotTier } from "../gameData";
 import type { Catch, Gamble, Member } from "../session";
 import { clock, lb } from "../util";
 import { iconKind, MarkerIcon } from "./MapIcons";
@@ -143,6 +143,13 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
   useEffect(() => { setBait(null); setVpopRaw(null); loadMarkers().then((m) => { setMarkers(m[map]?.markers ?? []); setInfo(m[map] ?? null); }); }, [map]);
   const value = info?.value;
   const showValue = !!value && vis.value;
+  // gold / silver / bronze spots (best areas for top, mid and basic bait): which tiers are shown
+  const [tiers, setTiersRaw] = useState<SpotTier[]>(() => { try { return JSON.parse(localStorage.getItem("gfl-spottiers") || "") as SpotTier[]; } catch { return ["gold", "silver", "bronze"]; } });
+  const toggleTier = (t: SpotTier) => setTiersRaw((cur) => { const n = cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]; localStorage.setItem("gfl-spottiers", JSON.stringify(n)); return n; });
+  const TIER_ORDER: SpotTier[] = ["bronze", "silver", "gold"]; // drawn bottom to top
+  const spots = useMemo(() => (value?.spots ?? []).map((sp, i) => ({ sp, i })).filter(({ sp }) => !sp.tier || tiers.includes(sp.tier))
+    .sort((a, b) => TIER_ORDER.indexOf(a.sp.tier ?? "gold") - TIER_ORDER.indexOf(b.sp.tier ?? "gold")), [value, tiers]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tierName = (t?: SpotTier) => (t === "silver" ? "Silver" : t === "bronze" ? "Bronze" : "Gold");
   const cats = useMemo(() => Object.keys(MK).filter((k) => markers.some((m) => m.c === k)), [markers]);
   const baits = useMemo(() => {
     const g = new Map<string, { label: string; n: number; score: number | null }>();
@@ -356,15 +363,15 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
           <img className="depth" src={`/maps/${map}-depth${depthMode === "typical" && info?.depthGrid?.layers ? "-typical" : ""}.webp`} alt="" draggable={false} style={{ ...extStyle(info?.ext), opacity: vis.heat || finder ? 0.6 : 0 }} />
           {showValue && (
             <svg className="vareas" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-              {value.spots.map((sp, i) => (
-                <path key={i} className={vpop === i ? "on" : ""} d={sp.poly.map((r) => `M${r.map(([x, y]) => `${x} ${y}`).join("L")}Z`).join("")}
-                  onClick={() => setVpop(vpop === i ? null : i)}><title>{`Gold spot #${sp.rank}: ≈${sp.gph} gold/hour${sp.baits[0] ? ` · best bait ${sp.baits[0].b}` : ""}`}</title></path>
+              {spots.map(({ sp, i }) => (
+                <path key={i} className={`t-${sp.tier ?? "gold"}${vpop === i ? " on" : ""}`} d={sp.poly.map((r) => `M${r.map(([x, y]) => `${x} ${y}`).join("L")}Z`).join("")}
+                  onClick={() => setVpop(vpop === i ? null : i)}><title>{`${tierName(sp.tier)} spot #${sp.rank}: ≈${sp.gph} gold/hour${sp.baits[0] ? ` · best bait ${sp.baits[0].b}` : ""}`}</title></path>
               ))}
             </svg>
           )}
-          {showValue && value.spots.map((sp, i) => (
-            <button key={i} className={`vspot${vpop === i ? " on" : ""}`} style={{ left: `${sp.x}%`, top: `${sp.y}%` }}
-              title={`Gold spot #${sp.rank}: ≈${sp.gph} gold/hour${sp.baits[0] ? ` · best bait ${sp.baits[0].b}` : ""}`} onClick={() => setVpop(vpop === i ? null : i)}>
+          {showValue && spots.map(({ sp, i }) => (
+            <button key={i} className={`vspot t-${sp.tier ?? "gold"}${vpop === i ? " on" : ""}`} style={{ left: `${sp.x}%`, top: `${sp.y}%` }}
+              title={`${tierName(sp.tier)} spot #${sp.rank}: ≈${sp.gph} gold/hour${sp.baits[0] ? ` · best bait ${sp.baits[0].b}` : ""}`} onClick={() => setVpop(vpop === i ? null : i)}>
               {sp.rank}<small>{sp.gph >= 1000 ? `${(sp.gph / 1000).toFixed(1)}k` : sp.gph}/h</small>
             </button>
           ))}
@@ -446,8 +453,18 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
               <button className="tg seg" aria-pressed={depthMode === "typical"} onClick={() => setDepthMode("typical")} title="How deep catches there usually are: what your own catches will mostly read">Usual catch</button>
             </>}
           </span>
-          {value && <button className="tg" style={{ ["--c" as string]: "#f59e0b" }} aria-pressed={vis.value} onClick={() => toggle("value")}
-            title="Where people make the most gold per hour on this map, and the best bait there">Gold spots</button>}
+          {value && (
+            <span className="tgsplit vtiers" style={{ ["--c" as string]: "#f59e0b" }}>
+              <button className="tg" aria-pressed={vis.value} onClick={() => toggle("value")}
+                title="Where people make the most gold per hour on this map, and the best bait there: gold for top bait (60+), silver for mid (25-59), bronze for basic (under 25)">Best spots</button>
+              {vis.value && value.tiers && value.tiers.map((t) => (
+                <button key={t.tier} className={`tg seg t-${t.tier}`} aria-pressed={tiers.includes(t.tier)} onClick={() => toggleTier(t.tier)}
+                  title={`${tierName(t.tier)} spots: best areas with ${t.label.toLowerCase()} · ${value.spots.filter((s) => s.tier === t.tier).length} found`}>
+                  <i />{value.spots.filter((s) => s.tier === t.tier).length}
+                </button>
+              ))}
+            </span>
+          )}
           <button className="tg" aria-pressed={vis.labels} onClick={() => toggle("labels")}>Labels</button>
         </div>
         {finder && <div className="dreadout" ref={readoutRef} hidden />}

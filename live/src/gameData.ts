@@ -72,9 +72,15 @@ export interface Marker { l: string; c: string; x: number; y: number }
 /** a place where people make the most gold (scripts/value_map.py): gold per hour for an average player */
 export interface ValueSpot {
   /** x, y: where its label goes (inside the area); poly: its outline (rings of [x, y], % of the map picture) */
-  x: number; y: number; poly: [number, number][][]; rank: number; gph: number; lift: number; n: number; players: number; hours: number; avg: number;
+  x: number; y: number; poly: [number, number][][]; rank: number;
+  /** which bait class it's best for: gold = 60+ bait, silver = 25-59, bronze = under 25 (rank is within the tier) */
+  tier?: SpotTier; gph: number; lift: number; n: number; players: number; hours: number; avg: number;
   baits: { b: string; gph: number; n: number; avg: number }[]; fish: { f: string; share: number }[] }
-export interface MapValue { avg: number; catches: number; players: number; hours: number; built: string; spots: ValueSpot[];
+export type SpotTier = "gold" | "silver" | "bronze";
+/** one bait class's summary: its average gold per hour and best baits */
+export interface ValueTier { tier: SpotTier; label: string; avg: number; catches: number; players: number; baits: MapValue["baits"] }
+export interface MapValue {
+  tiers?: ValueTier[]; avg: number; catches: number; players: number; hours: number; built: string; spots: ValueSpot[];
   baits: { b: string; gph: number; lift: number; n: number; players: number; avg: number }[];
   /** how far the layer reaches, in % of the map picture (people fish out past its east/south edges) */
   ext?: [number, number, number, number] }
