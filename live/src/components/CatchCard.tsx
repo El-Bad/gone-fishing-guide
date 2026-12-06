@@ -42,10 +42,11 @@ export function CatchCard({ c, m, x, y, onClose }: { c: Catch; m?: Member; x: nu
         </div>
       </div>
       <div className="cpop-big">
-        <span><b>{lb(c.weight)}</b>{ranks?.sp && ranks.spTotal
+        <span className="cpop-ranks">{ranks?.sp && ranks.spTotal
           ? <button className="lbopen" onClick={() => setBoard(true)} title="Show this catch on the species leaderboard">#{ranks.sp.toLocaleString("en-US")} of {ranks.spTotal.toLocaleString("en-US")} this season · {topPct(ranks.sp, ranks.spTotal)} <span aria-hidden="true">›</span></button>
           : sz && <small>{sz.pct != null ? `heavier than ${Math.round(Math.min(99.9, sz.pct))}% of catches` : `${sz.vsAvg.toFixed(1)}× the average`}</small>}
         {ranks?.all && <small>{ordinal(ranks.all)} largest of {ranks.allTotal?.toLocaleString("en-US")}</small>}</span>
+        <span><b>{lb(c.weight)}</b></span>
         <span className="gold"><b>{g != null ? `≈${fmt(g, g < 100 ? 1 : 0)}g` : "—"}</b>{c.mult != null && c.mult !== 1 && base != null && <small>{fmt(base, 1)}g × {fmt(c.mult, 2)} bonus</small>}</span>
       </div>
       <ValueCurve fish={c.fish} weight={c.weight} mult={c.mult} exactPct={sz?.pct ?? null} band={sz?.k ?? null} />
