@@ -98,7 +98,7 @@ export function ValueLegend({ v, bait, onBait }: { v: MapValue; bait: string | n
           <small>Dashed outlines: where 75% of its catches happen.</small>
         </div>
       )}
-      <small>{fmt(v.catches, 0)} catches by {v.players} players · gold per hour</small>
+      <small>{fmt(v.catches, 0)} catches by {v.players} players. A bait's gold per hour is its pace while you fish with it (back-to-back catches), not counting time spent switching to it.</small>
     </div>
   );
 }

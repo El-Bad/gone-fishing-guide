@@ -19,6 +19,8 @@ Method
   gold = 200+ (chopped heart / XL, ragdolls), silver = 100-199 (Human, Walrus...), bronze = 60-99 (Capybara, Gorilla,
   Ant Eater...). Bait under 60 (Minnow, Worm...) is left out of the tiers. "Best" is within the tier.
 - where each bait gets used: for every tiered bait with 30+ catches from 4+ players, the areas holding 75% of its catches.
+- a bait's gold per hour is timed on back-to-back catches with that bait (its pace while you fish with it), not including
+  the time spent switching to it from other bait.
 
 Adds "value" (outlined gold spots + best baits) to source/maps/maps.json."""
 import json, sys, math
@@ -76,9 +78,29 @@ for r in rows:
         continue
     gap = r.get("gap")
     C.append(dict(pid=str(r["profile_id"]), fish=r["fishtype"], bait=r.get("bait") or "?", gold=g * (r.get("cavebonus") or 1),
-                  score=r.get("baitscore"), depth=r.get("depth"),
+                  score=r.get("baitscore"), depth=r.get("depth"), at=r.get("created_at"), gap=gap,
                   t=gap if gap is not None and 5 <= gap <= 480 else None, x=px, y=py,
                   gear=(r.get("linelevel") or 0) + (r.get("rodlevel") or 0) + (r.get("sinkerlevel") or 0)))
+# back-to-back catches with the same bait: a bait's own pace. A bait used now and then (Human, ragdolls: a third of their
+# catches come straight after another bait) otherwise carries the time spent switching to it, and looks far slower
+# than it is. Neighbours only when the logged gap matches (no catch elsewhere in between).
+from datetime import datetime
+_ts = lambda s_: datetime.fromisoformat(s_.replace("Z", "+00:00")).timestamp()
+_byp = defaultdict(list)
+for c in C:
+    _byp[c["pid"]].append(c)
+for cs_ in _byp.values():
+    cs_.sort(key=lambda c: c["at"] or "")
+    for a_, b_ in zip(cs_, cs_[1:]):
+        b_["same"] = bool(b_["t"] and a_["at"] and b_["gap"] is not None and abs(_ts(b_["at"]) - _ts(a_["at"]) - b_["gap"]) <= 2 and a_["bait"] == b_["bait"])
+
+
+def bait_timed(cs):
+    """the catches that time a bait: back-to-back ones when there are enough (15+), else every timed one"""
+    same = [c for c in cs if c.get("same")]
+    return same if len(same) >= 15 else [c for c in cs if c["t"]]
+
+
 # bait tiers by what the bait usually scores (a Gorilla is a Gorilla even on a lucky catch):
 # gold 200+ (chopped heart / XL, ragdolls), silver 100-199 (Human, Walrus, chopped large), bronze 60-99 (Capybara, Gorilla,
 # Ant Eater, Cassowary...). Under 60 (Minnow, Worm, Bull Frog...) isn't in any tier: nobody farms gold with it.
@@ -123,8 +145,8 @@ def analyze(C, tier, bar=1.25, min_n=30, min_players=4, per_player=True):
         prate = {p: avg_rate for p in pg}
     print(f"[{tier}] {len(C)} catches, {len(timed)} timed, average {avg_rate:.0f} gold/h")
 
-    def rate_of(cs):
-        t = [c for c in cs if c["t"]]
+    def rate_of(cs, bait=False):
+        t = bait_timed(cs) if bait else [c for c in cs if c["t"]]
         if not t: return None, 0
         secs = sum(c["t"] for c in t)
         exp = sum(prate[c["pid"]] / 3600 * c["t"] for c in t)
@@ -173,7 +195,7 @@ def analyze(C, tier, bar=1.25, min_n=30, min_players=4, per_player=True):
             by[c["bait"]].append(c)
         baits = []
         for b_, bc in by.items():
-            bl, bs = rate_of(bc)
+            bl, bs = rate_of(bc, bait=True)
             if len(bc) >= 8 and bl is not None and bs > 300 and len({c["pid"] for c in bc}) >= 2:
                 baits.append({"b": b_, "gph": round(bl * avg_rate), "n": len(bc), "avg": round(sum(c["gold"] for c in bc) / len(bc))})
         baits.sort(key=lambda b_: -b_["gph"])
@@ -196,7 +218,7 @@ def analyze(C, tier, bar=1.25, min_n=30, min_players=4, per_player=True):
         by[c["bait"]].append(c)
     baits = []
     for b, bc in by.items():
-        bl, bs = rate_of(bc)
+        bl, bs = rate_of(bc, bait=True)
         pl = len({c["pid"] for c in bc})
         if len(bc) >= 25 and pl >= 3 and bl is not None and bs > 1800:
             baits.append({"b": b, "gph": round(bl * avg_rate), "lift": round(bl, 2), "n": len(bc), "players": pl, "avg": round(sum(c["gold"] for c in bc) / len(bc))})
@@ -236,12 +258,12 @@ def bait_areas(b, cs):
         if not poly:
             continue
         dist = distance_transform_edt(m); iy, ix = np.unravel_index(np.argmax(dist), dist.shape)
-        t = [c for c in g if c["t"]]; secs = sum(c["t"] for c in t)
+        t = bait_timed(g); secs = sum(c["t"] for c in t)
         deps = [c["depth"] for c in g if c["depth"] is not None]
         x, y = to_pct(ix + .5, iy + .5)
         areas.append({"x": x, "y": y, "poly": poly, "n": len(g), "players": len({c["pid"] for c in g}),
                       "gph": round(sum(c["gold"] for c in t) / secs * 3600) if secs > 300 else None, "depth": round(float(np.median(deps))) if deps else None})
-    t = [c for c in cs if c["t"]]; secs = sum(c["t"] for c in t)
+    t = bait_timed(cs); secs = sum(c["t"] for c in t)
     deps = [c["depth"] for c in cs if c["depth"] is not None]
     return {"tier": cs[0]["tier"], "score": round(BAIT_SCORE.get(b, 0)), "n": len(cs), "players": len({c["pid"] for c in cs}),
             "gph": round(sum(c["gold"] for c in t) / secs * 3600) if secs > 600 else None, "depth": round(float(np.median(deps))) if deps else None, "areas": areas}
