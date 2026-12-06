@@ -14,7 +14,7 @@ const ALLOW = /^(player\/|catch\/\d+$|liveview\/recent|livegamble\/recent|leader
 
 /** seconds to cache each kind of response at the edge */
 function ttl(path: string): number {
-  if (/^catch\/\d+$/.test(path)) return 6 * 3600;    // the catch itself never changes, but its ranks move as fish are caught
+  if (/^catch\/\d+$/.test(path)) return 1800;        // the catch itself never changes, but its ranks move as fish are caught
   if (path.startsWith("player/search")) return 300;
   if (path.startsWith("seasons") || path.startsWith("challenges") || path.startsWith("leaderboard") || path.startsWith("species")) return 600;
   return 15;                                          // profiles, catch logs, recent feed

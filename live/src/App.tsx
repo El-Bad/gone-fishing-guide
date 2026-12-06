@@ -13,6 +13,7 @@ import { setDetectedJW } from "./gambleOdds";
 import { OverlayScroll } from "./components/OverlayScroll";
 import { createPortal } from "react-dom";
 import { sessionWhen, useNow } from "./util";
+import { refreshRanks } from "./catchRanks";
 
 export function App() {
   const s = useSession();
@@ -107,6 +108,7 @@ export function App() {
     const key = `gfl-autolive:${s.meId}`, mark = String(s.sessionStart);
     if (localStorage.getItem(key) === mark) return;
     localStorage.setItem(key, mark);
+    refreshRanks(); // a new session: fresh leaderboard places
     if (s.viewId) void session.view(null);
   }, [liveNow, s.viewId, s.sessionStart, s.meId]);
   const [showPlayers, setShowPlayers] = useState(false);

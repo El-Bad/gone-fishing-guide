@@ -5,13 +5,18 @@ import { api, rankListeners } from "./api";
  * Each catch's exact ranks this season, straight from gonefishing.gg's catch details:
  *   sp / spTotal   = its place among the season's catches of that species (e.g. #65 of 42,790 Walleye)
  *   all / allTotal = its place among every catch this season ("588,997th largest")
- * Ranks drift as new fish are caught, so they're kept for a few hours. Fetched a few at a time.
+ * Ranks drift as new fish are caught, so they're kept for a few hours, and go stale when a new session starts
+ * (refreshRanks). Only catches on screen are fetched again, a few at a time.
  */
 export interface Ranks { sp: number | null; spTotal: number | null; all: number | null; allTotal: number | null }
 const KEY = "gfl-ranks-v1", TTL = 4 * 3_600_000;
 const cache: Record<number, Ranks & { at: number }> = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch { return {}; } })();
 const subs = new Set<() => void>();
 let version = 0, saveT = 0;
+const FRESH = "gfl-ranks-fresh";
+let freshAfter = Number(localStorage.getItem(FRESH)) || 0;
+/** a new session: ranks fetched before now are re-fetched the next time their catch is shown */
+export function refreshRanks() { freshAfter = Date.now(); localStorage.setItem(FRESH, String(freshAfter)); }
 const queue: number[] = [];
 const queued = new Set<number>();
 let running = 0;
@@ -36,7 +41,7 @@ rankListeners.push((id, r) => {
 });
 function want(id: number) {
   const c = cache[id];
-  if ((c && Date.now() - c.at < TTL) || queued.has(id)) return;
+  if ((c && Date.now() - c.at < TTL && c.at >= freshAfter) || queued.has(id)) return;
   queued.add(id); queue.push(id); pump();
 }
 export const useRanksVersion = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => version);
