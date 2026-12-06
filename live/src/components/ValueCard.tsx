@@ -78,10 +78,10 @@ export function ValueLegend({ v }: { v: MapValue }) {
 }
 
 /** the depth chart's colour bands */
-export function DepthLegend({ bands }: { bands: [number | null, string][] }) {
+export function DepthLegend({ bands, title = "Depth" }: { bands: [number | null, string][]; title?: string }) {
   return (
     <div className="maplegend dlegend" aria-label="Depth chart colours">
-      <b>Depth</b>
+      <b>{title}</b>
       <div className="dbands">{bands.map(([lim, c], i) => <i key={i} style={{ background: c }} title={lim == null ? `deeper than ${fmt(bands[i - 1]?.[0] ?? 0, 0)}` : `up to ${fmt(lim, 0)}`} />)}</div>
       <div className="dlabels">
         <span style={{ left: 0 }}>0</span>

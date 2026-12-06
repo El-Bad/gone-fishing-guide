@@ -106,7 +106,10 @@ for gid, (site, folder) in MAPS.items():
     NX, NY = int((EXT[2] - EXT[0]) * N / 100), int((EXT[3] - EXT[1]) * N / 100)
     OX, OY = int(-EXT[0] * N / 100), int(-EXT[1] * N / 100)  # where the picture starts in the chart grid
     sea = np.ones((NY, NX), bool); sea[OY:OY + N, OX:OX + N] = onmap  # outside the picture: open water
-    W = np.zeros((NY, NX)); WV = np.zeros((NY, NX)); cellpx = []
+    # two charts from the same cells:
+    #   bottom  - how deep the water is: the deepest hooks there (busy cells trusted more: few catches rarely reach the bottom)
+    #   typical - how deep catches there usually are (the cell's average): what your own catches will mostly read
+    W = np.zeros((NY, NX)); WV = np.zeros((NY, NX)); WT = np.zeros((NY, NX)); WTV = np.zeros((NY, NX)); cellpx = []
     for c in cells.values():
         x0, y0 = w2p(site, c["gridX"] * g, c["gridY"] * g)
         x1, y1 = w2p(site, (c["gridX"] + 1) * g, (c["gridY"] + 1) * g)
@@ -115,41 +118,50 @@ for gid, (site, folder) in MAPS.items():
         ia, ib, ic, id_ = int(max(0, a)), int(min(NX, np.ceil(b))), int(max(0, cc)), int(min(NY, np.ceil(d)))
         if ia >= ib or ic >= id_:
             continue
-        w = min(c["catchCount"], 30) ** .85  # trust busier cells much more: with few catches the deepest is still shallow of the bottom
-        v = .75 * c["maxDepth"] + .25 * c["avgDepth"]
-        W[ic:id_, ia:ib] += w; WV[ic:id_, ia:ib] += w * v
+        w = min(c["catchCount"], 30) ** .85
+        W[ic:id_, ia:ib] += w; WV[ic:id_, ia:ib] += w * (.75 * c["maxDepth"] + .25 * c["avgDepth"])
+        wt = min(c["catchCount"], 60)
+        WT[ic:id_, ia:ib] += wt; WTV[ic:id_, ia:ib] += wt * c["avgDepth"]
     sig = max(1.5, float(np.median(cellpx)) * .6)
-    # light smoothing keeps deep holes and shallow banks where they are; a faint wide average only fills small gaps
-    bw, bwv = gaussian_filter(W, sig), gaussian_filter(WV, sig)
-    bwL, bwvL = gaussian_filter(W, sig * 2.5), gaussian_filter(WV, sig * 2.5)
-    field = (bwv + .06 * bwvL) / np.maximum(bw + .06 * bwL, 1e-9)
+
+    def smooth(W_, WV_):
+        # light smoothing keeps deep holes and shallow banks where they are; a faint wide average only fills small gaps
+        bw, bwv = gaussian_filter(W_, sig), gaussian_filter(WV_, sig)
+        bwL, bwvL = gaussian_filter(W_, sig * 2.5), gaussian_filter(WV_, sig * 2.5)
+        return (bwv + .06 * bwvL) / np.maximum(bw + .06 * bwL, 1e-9)
+    fields = {"": smooth(W, WV), "-typical": smooth(WT, WTV)}
     cover = gaussian_filter((W > 0).astype(float), sig * 1.6)
     alpha = np.clip((cover - .2) / .3, 0, 1) * sea
     alpha = gaussian_filter(alpha, 1)
-    # depth finder: the field itself, every 0.4% of the picture, in steps of 40 (uint8; 0 = no data)
+    # depth finder: both charts every 0.4% of the picture, in steps of 40 (uint8 pairs [bottom, typical]; 0 = no data)
     step = 4
-    fg = np.where(alpha[::step, ::step] > .3, np.clip(np.round(field[::step, ::step] / 40) + 1, 1, 255), 0).astype(np.uint8)
+    q8 = lambda f: np.where(alpha[::step, ::step] > .3, np.clip(np.round(f[::step, ::step] / 40) + 1, 1, 255), 0).astype(np.uint8)
+    fg = np.dstack([q8(fields[""]), q8(fields["-typical"])])
     (OUT / f"{gid}-depth.bin").write_bytes(fg.tobytes())
-    grid = {"w": fg.shape[1], "h": fg.shape[0], "cell": step * 100 / N, "unit": 40}
-    # band + draw contours at 1.6x so edges stay crisp when zoomed in
-    field, alpha = zoom(field, 1.6, order=1), np.clip(zoom(alpha, 1.6, order=1), 0, 1)
-    band = np.digitize(field, [lim for lim, _, _ in BANDS[:-1]])
-    band = median_filter(band, size=7)  # no single-pixel islands of a band
-    rgb = np.array([c for _, c, _ in BANDS], float)[band]
-    a = np.array([o for _, _, o in BANDS])[band] * alpha
-    # contour lines on every band edge, bold at the 2,500 / 4,500 thresholds
-    for i, (lim, _, _) in enumerate(BANDS[:-1]):
-        if lim not in LINES:
-            continue
-        m = band > i
-        edge = (m & ~binary_erosion(m)) & (alpha > .3)
-        bold = lim in BOLD
-        if bold:
-            edge = binary_dilation(edge) & (alpha > .3)
-        rgb[edge] = (255, 255, 255) if bold else rgb[edge] * .55 + 255 * .45
-        a[edge] = np.maximum(a[edge], .9 if bold else .5) * np.clip(alpha[edge] * 1.4, 0, 1)
-    over = np.dstack([rgb.astype(np.uint8), (np.clip(a, 0, 1) * 255).astype(np.uint8)])
-    Image.fromarray(over, "RGBA").save(OUT / f"{gid}-depth.webp", quality=80, alpha_quality=80, method=6)
+    grid = {"w": fg.shape[1], "h": fg.shape[0], "cell": step * 100 / N, "unit": 40, "layers": ["bottom", "typical"]}
+    # drawn as large as possible up to ~3,200 px on the long side (smaller maps get more pixels per % of the map),
+    # with smooth (cubic) interpolation between cells so band edges and contours are curves, not steps
+    up = min(3.0, 3200 / max(NX, NY))
+    alpha_hi = np.clip(zoom(alpha, up, order=1), 0, 1)
+    for suffix, field in fields.items():
+        field = zoom(field, up, order=3)
+        band = np.digitize(field, [lim for lim, _, _ in BANDS[:-1]])
+        band = median_filter(band, size=max(5, int(round(4 * up)) | 1))  # no specks of a band
+        rgb = np.array([c for _, c, _ in BANDS], float)[band]
+        a = np.array([o for _, _, o in BANDS])[band] * alpha_hi
+        # contour lines on the main band edges, bold at the 2,500 / 4,500 thresholds
+        for i, (lim, _, _) in enumerate(BANDS[:-1]):
+            if lim not in LINES:
+                continue
+            m = band > i
+            edge = (m & ~binary_erosion(m)) & (alpha_hi > .3)
+            bold = lim in BOLD
+            if bold:
+                edge = binary_dilation(edge) & (alpha_hi > .3)
+            rgb[edge] = (255, 255, 255) if bold else rgb[edge] * .55 + 255 * .45
+            a[edge] = np.maximum(a[edge], .9 if bold else .5) * np.clip(alpha_hi[edge] * 1.4, 0, 1)
+        over = np.dstack([rgb.astype(np.uint8), (np.clip(a, 0, 1) * 255).astype(np.uint8)])
+        Image.fromarray(over, "RGBA").save(OUT / f"{gid}-depth{suffix}.webp", quality=82, alpha_quality=80, method=6)
 
     # --- deepest spot: deepest point of a broader smoothing, only where well sampled and on the map
     bw2, bwv2 = gaussian_filter(W, sig * 2.2), gaussian_filter(WV, sig * 2.2)

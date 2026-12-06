@@ -76,6 +76,9 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
   const extStyle = (e?: [number, number, number, number]) => (e ? { left: `${e[0]}%`, top: `${e[1]}%`, width: `${e[2] - e[0]}%`, height: `${e[3] - e[1]}%`, right: "auto", bottom: "auto" } : {});
   // ---- depth finder: hover anywhere to read the depth there (from <map>-depth.bin, loaded when first used)
   const [finder, setFinder] = useState(false);
+  // which depth chart: the bottom (deepest catches) or where catches usually are (what your own catches read)
+  const [depthMode, setDepthModeRaw] = useState<"bottom" | "typical">(() => (localStorage.getItem("gfl-depthmode") === "typical" ? "typical" : "bottom"));
+  const setDepthMode = (m: "bottom" | "typical") => { setDepthModeRaw(m); localStorage.setItem("gfl-depthmode", m); };
   const gridRef = useRef<{ map: string; data: Uint8Array } | null>(null);
   const readoutRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -84,13 +87,15 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
     fetch(`/maps/${map}-depth.bin`).then((r) => r.arrayBuffer()).then((b) => { if (!gone) gridRef.current = { map, data: new Uint8Array(b) }; }).catch(() => {});
     return () => { gone = true; };
   }, [finder, map, info]);
-  const depthAt = (px: number, py: number): number | null | undefined => {
+  /** [bottom, typical catch depth] at a point (% of the picture); null = no data there, undefined = still loading */
+  const depthAt = (px: number, py: number): [number, number | null] | null | undefined => {
     const g = info?.depthGrid, e = info?.ext ?? [0, 0, 100, 100], d = gridRef.current;
-    if (!g || !d || d.map !== map) return undefined; // not loaded yet
+    if (!g || !d || d.map !== map) return undefined;
     const gx = Math.floor((px - e[0]) / g.cell), gy = Math.floor((py - e[1]) / g.cell);
     if (gx < 0 || gy < 0 || gx >= g.w || gy >= g.h) return null;
-    const v = d.data[gy * g.w + gx];
-    return v ? (v - 1) * g.unit : null;
+    const k = g.layers?.length ?? 1, i = (gy * g.w + gx) * k;
+    const b = d.data[i], t = k > 1 ? d.data[i + 1] : 0;
+    return b ? [(b - 1) * g.unit, t ? (t - 1) * g.unit : null] : null;
   };
   const probe = (e: React.PointerEvent) => {
     const r = readoutRef.current, inner = innerRef.current, v = viewRef.current;
@@ -99,11 +104,14 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
     const ir = inner.getBoundingClientRect(), vr = v.getBoundingClientRect();
     const d = depthAt(((e.clientX - ir.left) / ir.width) * 100, ((e.clientY - ir.top) / ir.height) * 100);
     const bands = info?.depthBands ?? [];
-    const bi = d == null ? -1 : bands.findIndex(([lim]) => lim == null || d < lim);
+    const shown = d ? (depthMode === "typical" && d[1] != null ? d[1] : d[0]) : null; // the chart on screen sets the colour
+    const bi = shown == null ? -1 : bands.findIndex(([lim]) => lim == null || shown < lim);
+    const n = (x: number) => (x >= 1000 ? (Math.round(x / 50) * 50).toLocaleString() : String(Math.round(x / 10) * 10));
     r.hidden = false;
     r.style.transform = `translate(${Math.round(e.clientX - vr.left + 16)}px,${Math.round(e.clientY - vr.top + 14)}px)`;
     r.innerHTML = d === undefined ? "Loading depths…" : d == null ? "<span class=\"dnone\">No depth data here</span>"
-      : `<i style="background:${bands[bi]?.[1] ?? "#888"}"></i><b>≈${Math.round(d / 10) * 10 >= 1000 ? (Math.round(d / 50) * 50).toLocaleString() : Math.round(d / 10) * 10}</b><small>deep</small>`;
+      : `<i style="background:${bands[bi]?.[1] ?? "#888"}"></i><span class="dl"><b>≈${n(d[0])}</b><small>bottom</small></span>`
+        + (d[1] != null ? `<span class="dl"><b>≈${n(d[1])}</b><small>usual catch</small></span>` : "");
     v.querySelectorAll(".dbands i").forEach((el, i) => el.classList.toggle("on", i === bi));
   };
   const [vis, setVis] = useState<Vis>(loadVis); // everything on by default, like the field guide
@@ -345,7 +353,7 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
         <div className="mapclip">
         <div className="mapinner" ref={innerRef}>
           <img className="bg" src={`/maps/${map}.webp`} alt={`Top-down map of the ${MAPS[map].name}`} draggable={false} />
-          <img className="depth" src={`/maps/${map}-depth.webp`} alt="" draggable={false} style={{ ...extStyle(info?.ext), opacity: vis.heat || finder ? 0.6 : 0 }} />
+          <img className="depth" src={`/maps/${map}-depth${depthMode === "typical" && info?.depthGrid?.layers ? "-typical" : ""}.webp`} alt="" draggable={false} style={{ ...extStyle(info?.ext), opacity: vis.heat || finder ? 0.6 : 0 }} />
           {showValue && (
             <svg className="vareas" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
               {value.spots.map((sp, i) => (
@@ -430,7 +438,14 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
                 )}
               </span>
             ))}
-          <button className="tg" style={{ ["--c" as string]: "#facc15" }} aria-pressed={vis.heat} onClick={() => toggle("heat")}>Depth chart</button>
+          <span className="tgsplit dmode" style={{ ["--c" as string]: "#facc15" }}>
+            <button className="tg" aria-pressed={vis.heat} onClick={() => toggle("heat")}
+              title={depthMode === "typical" ? "Depth chart: how deep catches here usually are (what your own catches mostly read)" : "Depth chart: how deep the water is (the deepest hooks there; your catches are usually shallower)"}>Depth chart</button>
+            {vis.heat && info?.depthGrid?.layers && <>
+              <button className="tg seg" aria-pressed={depthMode === "bottom"} onClick={() => setDepthMode("bottom")} title="How deep the water is: the deepest catches there">Bottom</button>
+              <button className="tg seg" aria-pressed={depthMode === "typical"} onClick={() => setDepthMode("typical")} title="How deep catches there usually are: what your own catches will mostly read">Usual catch</button>
+            </>}
+          </span>
           {value && <button className="tg" style={{ ["--c" as string]: "#f59e0b" }} aria-pressed={vis.value} onClick={() => toggle("value")}
             title="Where people make the most gold per hour on this map, and the best bait there">Gold spots</button>}
           <button className="tg" aria-pressed={vis.labels} onClick={() => toggle("labels")}>Labels</button>
@@ -438,7 +453,7 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
         {finder && <div className="dreadout" ref={readoutRef} hidden />}
         {(showValue || (finder && info?.depthBands)) && (
           <div className="maplegends" style={{ left: (toolsLeft ?? insetLeft) + 10 }}>
-            {finder && info?.depthBands && <DepthLegend bands={info.depthBands} />}
+            {finder && info?.depthBands && <DepthLegend bands={info.depthBands} title={depthMode === "typical" && info.depthGrid?.layers ? "Depth: usual catch" : "Depth: bottom"} />}
             {showValue && <ValueLegend v={value} />}
           </div>
         )}

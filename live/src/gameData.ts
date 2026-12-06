@@ -82,7 +82,7 @@ export interface MapValue { avg: number; catches: number; players: number; hours
 export interface MapInfo { markers: Marker[]; depthBands?: [number | null, string][]; value?: MapValue;
   /** the area the charts cover: [left, top, right, bottom] in % of the picture (people fish past its edges) */
   ext?: [number, number, number, number];
-  /** depth finder grid (<map>-depth.bin, uint8 row by row; 0 = no data, else 1 + depth / unit); cell = % of the picture */
-  depthGrid?: { w: number; h: number; cell: number; unit: number } }
+  /** depth finder grid (<map>-depth.bin, uint8 row by row, one value per layer [bottom, typical]; 0 = no data, else 1 + depth / unit); cell = % of the picture */
+  depthGrid?: { w: number; h: number; cell: number; unit: number; layers?: string[] } }
 let markersP: Promise<Record<string, MapInfo>> | null = null;
 export const loadMarkers = () => (markersP ??= fetch("/maps/maps.json").then((r) => r.json()));
