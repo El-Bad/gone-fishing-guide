@@ -69,5 +69,20 @@ export function worldToPct(map: MapId, x: number, y: number) {
 }
 
 export interface Marker { l: string; c: string; x: number; y: number }
-let markersP: Promise<Record<string, { markers: Marker[] }>> | null = null;
+/** a place where people make the most gold (scripts/value_map.py): gold per hour for an average player */
+export interface ValueSpot {
+  /** x, y: where its label goes (inside the area); poly: its outline (rings of [x, y], % of the map picture) */
+  x: number; y: number; poly: [number, number][][]; rank: number; gph: number; lift: number; n: number; players: number; hours: number; avg: number;
+  baits: { b: string; gph: number; n: number; avg: number }[]; fish: { f: string; share: number }[] }
+export interface MapValue { avg: number; catches: number; players: number; hours: number; built: string; spots: ValueSpot[];
+  baits: { b: string; gph: number; lift: number; n: number; players: number; avg: number }[];
+  /** how far the layer reaches, in % of the map picture (people fish out past its east/south edges) */
+  ext?: [number, number, number, number] }
+/** per map: landmarks; the depth chart's bands (upper limit, colour; null = deepest); the gold-per-hour layer */
+export interface MapInfo { markers: Marker[]; depthBands?: [number | null, string][]; value?: MapValue;
+  /** the area the charts cover: [left, top, right, bottom] in % of the picture (people fish past its edges) */
+  ext?: [number, number, number, number];
+  /** depth finder grid (<map>-depth.bin, uint8 row by row; 0 = no data, else 1 + depth / unit); cell = % of the picture */
+  depthGrid?: { w: number; h: number; cell: number; unit: number } }
+let markersP: Promise<Record<string, MapInfo>> | null = null;
 export const loadMarkers = () => (markersP ??= fetch("/maps/maps.json").then((r) => r.json()));

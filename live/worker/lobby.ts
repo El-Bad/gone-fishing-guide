@@ -24,7 +24,7 @@ export interface Publish {
 }
 
 export const LIVE_MS = 45 * 60_000;        // a lobby is "live" while someone published in the last 45 min (= the app's session break)
-const REMOVED_MS = 30 * 60_000;            // a member someone removed stays out for 30 min unless they publish themselves
+const REMOVED_MS = 6 * 3_600_000;          // a member someone removed stays out (6 h) unless they publish themselves
 const MAX_EXTRAS = 4000;
 const MAX_CATCHES = 6000;
 /** a publish whose session starts this long after the lobby's last catch is a new session (the app's break is 45 min) */
@@ -201,12 +201,17 @@ const ensureSchema = (db: D1Database) => (schemaReady ??= db.batch(SCHEMA.map((s
 type Row = { id: string; start: number; map: string | null; day: number | null; updated: number; data: string };
 const fromRow = (r: Row): Lobby => ({ id: r.id, start: r.start, map: r.map, day: r.day, updated: r.updated, data: JSON.parse(r.data) });
 
-/** live lobbies containing any of these players, most recently active first */
+/**
+ * live lobbies containing any of these players, most recently active first.
+ * Recent lobbies first (the `updated` index: only the handful published to in the last 45 min), then membership:
+ * D1 bills every row read, and joining from the players' side read every lobby they were ever in (thousands).
+ */
 async function findLive(db: D1Database, pids: string[], now: number): Promise<Lobby[]> {
   const r = await db.prepare(
-    `SELECT DISTINCT l.* FROM lobbies l JOIN lobby_members m ON m.lobby = l.id
-     WHERE m.pid IN (${pids.map(() => "?").join(",")}) AND l.updated > ? ORDER BY l.updated DESC LIMIT 10`,
-  ).bind(...pids, now - LIVE_MS).all<Row>();
+    `SELECT l.* FROM lobbies l INDEXED BY lobbies_updated WHERE l.updated > ?
+     AND EXISTS (SELECT 1 FROM lobby_members m WHERE m.lobby = l.id AND m.pid IN (${pids.map(() => "?").join(",")}))
+     ORDER BY l.updated DESC LIMIT 10`,
+  ).bind(now - LIVE_MS, ...pids).all<Row>();
   return r.results.map(fromRow).filter((l) => isLive(l, now));
 }
 
@@ -255,6 +260,10 @@ export async function handleLobby(req: Request, db: D1Database, ctx: ExecutionCo
   const crew = new Set(p.members.map((m) => m.pid));
   const live = (await findLive(db, [...crew], now)).filter((l) => continues(l, p));
   let existing = live[0] ?? null;
+  // nothing to join and nothing caught lately (an app left open after the session ended): store nothing. Each of these
+  // used to start a new empty lobby, every 30 s per open app; thousands of them made every lookup slow and costly.
+  const newest = Object.values(p.catches).reduce((a, c) => Math.max(a, c[3]), 0);
+  if (!existing && newest < now - LIVE_MS) return json({ lobby: null });
   const absorbed = live.slice(1).filter((o) => Object.keys(o.data.members).every((pid) => crew.has(pid)));
   for (const o of absorbed) existing = absorb(existing!, o);
   const l = merge(existing, p, now, () => crypto.randomUUID());

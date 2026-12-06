@@ -9,7 +9,7 @@ import io, json, sys, urllib.request
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from scipy.ndimage import zoom, gaussian_filter, binary_erosion, binary_dilation, binary_fill_holes
+from scipy.ndimage import median_filter, zoom, gaussian_filter, binary_erosion, binary_dilation, binary_fill_holes
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "source" / "maps"
@@ -29,10 +29,15 @@ CAL = {
  "the-jungle": dict(ax=9.362363624897519, ay=.10933551953921523, bx=.022387589077381666, by=9.398099682579723, cx=-47391.29816064407, cy=-10112.34241449624),
  "the-arctic": dict(ax=10.174784193159674, ay=-.0022103329658857973, bx=-.016958097946627504, by=10.18410772364518, cx=-67517.22582287056, cy=-75290.5121408237)}
 N = 1000  # overlay resolution
-# depth bands -> colour + opacity (kept in sync with DBANDS in template.html). Shallow stays faint so the map shows through.
-BANDS = [(500, (186, 230, 253), .22), (1000, (125, 211, 252), .34), (2000, (56, 189, 248), .46), (2500, (37, 99, 235), .56),
-         (3500, (250, 204, 21), .62), (4500, (245, 158, 11), .68), (6000, (239, 68, 68), .74), (10**9, (190, 24, 93), .80)]
+# depth bands -> colour + opacity (also written to maps.json for the app's legend). Shallow stays faint so the map shows
+# through; blues to 2,500, then teal/yellow/orange, and ever darker reds for the deepest water.
+BANDS = [(250, (224, 242, 254), .14), (500, (186, 230, 253), .2), (1000, (125, 211, 252), .28), (1500, (56, 189, 248), .36),
+         (2000, (14, 165, 233), .44), (2500, (37, 99, 235), .52), (3000, (20, 184, 166), .56), (3500, (132, 204, 22), .58),
+         (4000, (250, 204, 21), .62), (4500, (245, 158, 11), .66), (5500, (234, 88, 12), .7), (6500, (220, 38, 38), .75),
+         (7500, (153, 27, 27), .8), (8500, (100, 14, 14), .86), (10**9, (52, 4, 8), .92)]
 BOLD = {2500, 4500}
+LINES = {1000, 2500, 4500, 6500, 8500}  # contour lines (bold ones in BOLD)
+ONLY = sys.argv[sys.argv.index("--only") + 1].split(",") if "--only" in sys.argv else None
 
 
 def get(url):
@@ -53,8 +58,10 @@ def w2p(site, x, y):
     return ((c["by"] * u - c["ay"] * v) / det, (-c["bx"] * u + c["ax"] * v) / det)  # 0..10000
 
 
-out = {}
+out = json.loads((OUT / "maps.json").read_text(encoding="utf8")) if ONLY and (OUT / "maps.json").exists() else {}
 for gid, (site, folder) in MAPS.items():
+    if ONLY and gid not in ONLY:
+        continue
     # --- base image
     img = Image.new("RGB", (2500, 2500))
     for x in (0, 1):
@@ -73,36 +80,67 @@ for gid, (site, folder) in MAPS.items():
         px, py = w2p(site, p["world"]["x"], p["world"]["y"])
         markers.append({"l": p["label"].strip(), "c": p["category"], "x": round(px / 100, 2), "y": round(py / 100, 2)})
 
-    # --- depth: weighted, smoothed field of the deepest catch per cell
+    # --- depth: the depth of each catch is how deep the hook was, so the deepest catches in a cell are the best guide to
+    # the bottom there. Every season's catches count (the water doesn't change): -s1 is last season's download.
     dh = json.loads(cached(f"{site}-depth.json", f"{BASE}/api/depth-heatmap?map_id={site}"))
     g = dh["gridSize"]
-    W = np.zeros((N, N)); WV = np.zeros((N, N)); cellpx = []
+    cells = {}
+    for f in [RAW / f"{site}-depth-s1.json"]:
+        if f.exists():
+            for c in json.loads(f.read_text())["cells"]:
+                cells[(c["gridX"], c["gridY"])] = dict(c)
     for c in dh["cells"]:
+        k = (c["gridX"], c["gridY"]); o = cells.get(k)
+        if o:
+            n = o["catchCount"] + c["catchCount"]
+            o["avgDepth"] = (o["avgDepth"] * o["catchCount"] + c["avgDepth"] * c["catchCount"]) / n
+            o["maxDepth"] = max(o["maxDepth"], c["maxDepth"]); o["catchCount"] = n
+        else:
+            cells[k] = dict(c)
+    # people fish well past the edges of the map picture (open sea): the chart covers wherever the catches are.
+    # EXT = [left, top, right, bottom] in % of the picture (5% steps, never smaller than the picture)
+    ctr = np.array([w2p(site, (c["gridX"] + .5) * g, (c["gridY"] + .5) * g) for c in cells.values()]) / 100
+    busy = ctr[[c["catchCount"] >= 3 for c in cells.values()]]
+    q = lambda a, f, r: float(r(np.percentile(a, f) / 5) * 5)
+    EXT = [min(0, q(busy[:, 0], .05, np.floor)), min(0, q(busy[:, 1], .05, np.floor)), max(100, q(busy[:, 0], 99.95, np.ceil)), max(100, q(busy[:, 1], 99.95, np.ceil))]
+    NX, NY = int((EXT[2] - EXT[0]) * N / 100), int((EXT[3] - EXT[1]) * N / 100)
+    OX, OY = int(-EXT[0] * N / 100), int(-EXT[1] * N / 100)  # where the picture starts in the chart grid
+    sea = np.ones((NY, NX), bool); sea[OY:OY + N, OX:OX + N] = onmap  # outside the picture: open water
+    W = np.zeros((NY, NX)); WV = np.zeros((NY, NX)); cellpx = []
+    for c in cells.values():
         x0, y0 = w2p(site, c["gridX"] * g, c["gridY"] * g)
         x1, y1 = w2p(site, (c["gridX"] + 1) * g, (c["gridY"] + 1) * g)
-        a, b = sorted((x0 / 10, x1 / 10)); cc, d = sorted((y0 / 10, y1 / 10))
+        a, b = sorted((x0 / 10 + OX, x1 / 10 + OX)); cc, d = sorted((y0 / 10 + OY, y1 / 10 + OY))
         cellpx.append(b - a)
-        ia, ib, ic, id_ = int(max(0, a)), int(min(N, np.ceil(b))), int(max(0, cc)), int(min(N, np.ceil(d)))
+        ia, ib, ic, id_ = int(max(0, a)), int(min(NX, np.ceil(b))), int(max(0, cc)), int(min(NY, np.ceil(d)))
         if ia >= ib or ic >= id_:
             continue
-        w = min(c["catchCount"], 8) ** .5  # trust busier cells more, but don't let one hotspot dominate
-        v = .65 * c["maxDepth"] + .35 * c["avgDepth"]  # deepest you can expect, damped against single outliers
+        w = min(c["catchCount"], 30) ** .85  # trust busier cells much more: with few catches the deepest is still shallow of the bottom
+        v = .75 * c["maxDepth"] + .25 * c["avgDepth"]
         W[ic:id_, ia:ib] += w; WV[ic:id_, ia:ib] += w * v
-    sig = max(2.0, float(np.median(cellpx)) * .9)
-    # adaptive smoothing: local detail where there's lots of data, wide average where it's sparse
+    sig = max(1.5, float(np.median(cellpx)) * .6)
+    # light smoothing keeps deep holes and shallow banks where they are; a faint wide average only fills small gaps
     bw, bwv = gaussian_filter(W, sig), gaussian_filter(WV, sig)
-    bwL, bwvL = gaussian_filter(W, sig * 3), gaussian_filter(WV, sig * 3)
-    field = (bwv + .35 * bwvL) / np.maximum(bw + .35 * bwL, 1e-9)
+    bwL, bwvL = gaussian_filter(W, sig * 2.5), gaussian_filter(WV, sig * 2.5)
+    field = (bwv + .06 * bwvL) / np.maximum(bw + .06 * bwL, 1e-9)
     cover = gaussian_filter((W > 0).astype(float), sig * 1.6)
-    alpha = np.clip((cover - .12) / .3, 0, 1) * onmap
-    alpha = gaussian_filter(alpha, 1.2)
-    # band + draw contours at 2x so edges stay crisp when zoomed in
-    field, alpha = zoom(field, 2, order=1), np.clip(zoom(alpha, 2, order=1), 0, 1)
+    alpha = np.clip((cover - .2) / .3, 0, 1) * sea
+    alpha = gaussian_filter(alpha, 1)
+    # depth finder: the field itself, every 0.4% of the picture, in steps of 40 (uint8; 0 = no data)
+    step = 4
+    fg = np.where(alpha[::step, ::step] > .3, np.clip(np.round(field[::step, ::step] / 40) + 1, 1, 255), 0).astype(np.uint8)
+    (OUT / f"{gid}-depth.bin").write_bytes(fg.tobytes())
+    grid = {"w": fg.shape[1], "h": fg.shape[0], "cell": step * 100 / N, "unit": 40}
+    # band + draw contours at 1.6x so edges stay crisp when zoomed in
+    field, alpha = zoom(field, 1.6, order=1), np.clip(zoom(alpha, 1.6, order=1), 0, 1)
     band = np.digitize(field, [lim for lim, _, _ in BANDS[:-1]])
+    band = median_filter(band, size=7)  # no single-pixel islands of a band
     rgb = np.array([c for _, c, _ in BANDS], float)[band]
     a = np.array([o for _, _, o in BANDS])[band] * alpha
     # contour lines on every band edge, bold at the 2,500 / 4,500 thresholds
     for i, (lim, _, _) in enumerate(BANDS[:-1]):
+        if lim not in LINES:
+            continue
         m = band > i
         edge = (m & ~binary_erosion(m)) & (alpha > .3)
         bold = lim in BOLD
@@ -111,17 +149,18 @@ for gid, (site, folder) in MAPS.items():
         rgb[edge] = (255, 255, 255) if bold else rgb[edge] * .55 + 255 * .45
         a[edge] = np.maximum(a[edge], .9 if bold else .5) * np.clip(alpha[edge] * 1.4, 0, 1)
     over = np.dstack([rgb.astype(np.uint8), (np.clip(a, 0, 1) * 255).astype(np.uint8)])
-    Image.fromarray(over, "RGBA").save(OUT / f"{gid}-depth.webp", quality=85, alpha_quality=90, method=6)
+    Image.fromarray(over, "RGBA").save(OUT / f"{gid}-depth.webp", quality=80, alpha_quality=80, method=6)
 
     # --- deepest spot: deepest point of a broader smoothing, only where well sampled and on the map
     bw2, bwv2 = gaussian_filter(W, sig * 2.2), gaussian_filter(WV, sig * 2.2)
     f2 = np.where(bw2 > 1e-6, bwv2 / np.maximum(bw2, 1e-6), 0)
-    dense = (bw2 >= np.percentile(bw2[bw2 > 1e-6], 60)) & onmap
+    dense = (bw2 >= np.percentile(bw2[bw2 > 1e-6], 60)) & sea
+    dense[:OY] = dense[OY + N:] = False; dense[:, :OX] = dense[:, OX + N:] = False  # the marker stays on the picture
     if dense.any():
         iy, ix = np.unravel_index(np.argmax(np.where(dense, f2, -1)), f2.shape)
-        markers.append({"l": f"Deepest water (~{int(round(f2[iy, ix], -2)):,} depth)", "c": "depth", "x": round(ix / 10, 2), "y": round(iy / 10, 2)})
-    out[gid] = {"markers": markers}
-    print(f"{gid}: {len(markers)} markers, deepest ~{int(f2[iy, ix])} at {ix/10:.1f}%,{iy/10:.1f}%, overlay {(OUT / f'{gid}-depth.webp').stat().st_size // 1024} KB")
+        markers.append({"l": f"Deepest water (~{int(round(f2[iy, ix], -2)):,} depth)", "c": "depth", "x": round((ix - OX) / 10, 2), "y": round((iy - OY) / 10, 2)})
+    out[gid] = {**out.get(gid, {}), "markers": markers, "ext": EXT, "depthGrid": grid, "depthBands": [[lim if lim < 10**9 else None, "#%02x%02x%02x" % c] for lim, c, _ in BANDS]}
+    print(f"{gid}: {len(markers)} markers, deepest ~{int(f2[iy, ix])} at {(ix-OX)/10:.1f}%,{(iy-OY)/10:.1f}%, chart covers {EXT}, overlay {(OUT / f'{gid}-depth.webp').stat().st_size // 1024} KB")
 
 (OUT / "maps.json").write_text(json.dumps(out, separators=(",", ":")), encoding="utf8")
 print("maps.json", (OUT / "maps.json").stat().st_size // 1024, "KB")

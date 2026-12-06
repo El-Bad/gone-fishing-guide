@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MAPS, mapId, type MapId } from "./gameData";
 import { session, useSession, type Catch, type Member } from "./session";
 import { Crew } from "./components/Crew";
@@ -13,7 +13,9 @@ import { setDetectedJW } from "./gambleOdds";
 import { OverlayScroll } from "./components/OverlayScroll";
 import { createPortal } from "react-dom";
 import { sessionWhen, useNow } from "./util";
+import { UpdateToast } from "./components/UpdateToast";
 import { refreshRanks } from "./catchRanks";
+import { avatarSrc } from "./util";
 
 export function App() {
   const s = useSession();
@@ -98,6 +100,19 @@ export function App() {
     document.querySelector(".stage")?.scrollIntoView({ behavior: "smooth" });
   }, []);
 
+  // your own new catch (live): fly the map to it and open its card, once its position has come in
+  const autoShown = useRef(new Set<number>());
+  useEffect(() => {
+    if (viewRec) return;
+    const mine = current.find((c) => c.pid === s.meId && c.fresh);
+    if (!mine || mine.x == null || autoShown.current.has(mine.id) || Date.now() - (mine.fresh ?? 0) > 3 * 60_000) return;
+    autoShown.current.add(mine.id);
+    const id = mapId(mine.map);
+    if (id) setPicked(id);
+    setFocus(null);
+    requestAnimationFrame(() => setFocus(mine.id));
+  }, [current, viewRec, s.meId]);
+
   // a live session: a crew catch in the last 45 minutes (the app's session break)
   const liveNow = current.some((c) => now - c.at < 45 * 60_000);
   // a session goes live while you're looking at an old one: switch to live, once per live session
@@ -118,12 +133,13 @@ export function App() {
 
   return (
     <>
+      <UpdateToast />
       {picking && <PlayerPicker onClose={() => setPicking(false)} />}
       <div className="screen">
         <div className="stage">
           <div className="mapcol">
             <MapView key={map} map={map} catches={mapCatches} members={members} spot={spot} gambles={gambles} focusId={focus} selected={sel}
-              insetLeft={feedOpen ? 420 : 0} toolsLeft={feedOpen ? 420 : 150}
+              insetLeft={feedOpen ? 460 : 0} toolsLeft={feedOpen ? 460 : 150}
               stats={<GroupTotals catches={sel ? catches.filter((c) => c.pid === sel) : catches} gambles={sel ? gambles.filter((g) => g.pid === sel) : gambles} allCatches={catches} allGambles={gambles} selected={sel} members={members} start={viewRec?.start ?? s.sessionStart} now={viewRec ? viewRec.end : now} label={`${sel ? `${members[sel]?.name} this session` : viewRec ? `Session of ${sessionWhen(viewRec.start, viewRec.end)}` : "Whole group this session"}${included.length ? ` + ${included.length} past` : ""}`} />}
               overlay={<Feed catches={catches} gambles={gambles} members={members} selected={sel} onPick={pick} open={feedOpen} onToggle={toggleFeed} onExpand={() => setLogOpen(true)} onGamble={showGambling} />}
               tabs={(Object.keys(MAPS) as MapId[]).map((id) => ({ id, name: MAPS[id].name, color: MAPS[id].color, on: id === map, count: perMap.get(id) ?? 0, here: id === here, pick: () => { setPicked(id); setSpot(null); } }))} />
@@ -134,7 +150,7 @@ export function App() {
             <SessionBar viewRec={viewRec} catches={catches} now={now} jw={jwDetected} />
             <a className="btn ghost" href="/guide/index.html" title="GONE Fishing field guide: every fish, bait, map and threat">Field guide</a>
             <button className="mebtn" onClick={() => setPicking(true)} title={`Tracking ${me?.name ?? "you"} · click to track a different player`}>
-              {me?.avatar ? <img src={me.avatar} alt="" referrerPolicy="no-referrer" /> : <span>{(me?.name ?? "?").charAt(0).toUpperCase()}</span>}
+              {me?.avatar ? <img src={avatarSrc(me.avatar)} alt="" referrerPolicy="no-referrer" /> : <span>{(me?.name ?? "?").charAt(0).toUpperCase()}</span>}
             </button>
           </nav>
           <OverlayScroll className="sidewrap" bodyClassName="side">

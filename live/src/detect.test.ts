@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evidence, fitsMyState, sessionStartFrom, verdict, type Pt } from "./detect";
+import { evidence, fitsMyState, gearFits, sessionStartFrom, upgrades, verdict, type Pt } from "./detect";
 
 const min = 60_000;
 const J = "The Jungle", L = "The Lake";
@@ -34,5 +34,32 @@ describe("sessionStartFrom", () => {
   it("finds the first catch after the last long break", () => {
     const t = [0, 10 * min, 20 * min, 200 * min, 210 * min, 230 * min];
     expect(sessionStartFrom(t)).toBe(200 * min);
+  });
+});
+
+describe("gear", () => {
+  const S5 = { line: 6, rod: 5, sinker: 5 }, R6 = { line: 6, rod: 6, sinker: 5 }, ALL6 = { line: 6, rod: 6, sinker: 6 };
+  // me: one day, rod upgraded between 10 and 12 min
+  const me: Pt[] = [0, 5, 10].map((m) => ({ at: m * min, map: J, day: 12, g: S5 })).concat([12, 18].map((m) => ({ at: m * min, map: J, day: 12, g: R6 })));
+  it("finds my upgrades", () => expect(upgrades(me)).toHaveLength(1));
+  it("a crewmate who upgraded with me is likely, without a day change", () => {
+    const mate: Pt[] = [{ at: 3 * min, map: J, day: 12, g: S5 }, { at: 15 * min, map: J, day: 12, g: R6 }];
+    const e = evidence(me, mate);
+    expect(e.gearSteps).toBe(1);
+    expect(verdict(e)).toBe("likely");
+  });
+  it("gear that can't be from my game rules them out", () => {
+    const stranger: Pt[] = [{ at: 3 * min, map: J, day: 12, g: ALL6 }, ...[6, 9, 14, 16].map((m) => ({ at: m * min, map: J, day: 12 }))];
+    expect(gearFits(me, stranger[0])).toBe(false);
+    expect(verdict(evidence(me, stranger))).toBe("no");
+  });
+  it("old gear from before an upgrade still fits", () => {
+    expect(gearFits(me, { at: 9 * min, map: J, day: 12, g: S5 })).toBe(true);
+    expect(gearFits(me, { at: 11 * min, map: J, day: 12, g: R6 })).toBe(true); // between my two catches: mid-upgrade
+  });
+  it("a stranger who upgraded something else doesn't count", () => {
+    const other: Pt[] = [{ at: 3 * min, map: J, day: 12, g: S5 }, { at: 15 * min, map: J, day: 12, g: { line: 6, rod: 5, sinker: 6 } }];
+    expect(evidence(me, other).gearSteps).toBe(0);
+    expect(evidence(me, other).gearClash).toBe(1);
   });
 });

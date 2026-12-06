@@ -5,6 +5,7 @@ import { catchGold } from "../value";
 import { signed, type ValueMode } from "../valueMode";
 import { Axes, H, PAD, Tip, clock, ticks, useModal, useWidth } from "./GambleChart";
 import { OverlayScroll } from "./OverlayScroll";
+import { avatarSrc } from "../util";
 
 /**
  * Where the session's gold came from: each player's share, the species that paid, and the running total.
@@ -199,7 +200,7 @@ function ShareDonut({ rows, members, name, total }: { rows: { pid: string; v: nu
           return (
             <li key={x.pid} className={hot === x.pid ? "hot" : hot ? "dim" : undefined} onPointerEnter={() => setHot(x.pid)} onPointerLeave={() => setHot(null)}>
               <span className="dn-sw" style={{ background: m?.color ?? "#888" }} />
-              {m?.avatar ? <img src={m.avatar} alt="" referrerPolicy="no-referrer" /> : <span className="dn-av" style={{ background: m?.color ?? "#888" }}>{name(x.pid).charAt(0).toUpperCase()}</span>}
+              {m?.avatar ? <img src={avatarSrc(m.avatar)} alt="" referrerPolicy="no-referrer" /> : <span className="dn-av" style={{ background: m?.color ?? "#888" }}>{name(x.pid).charAt(0).toUpperCase()}</span>}
               <span className="dn-name"><small>#{i + 1}</small> {name(x.pid)}</span>
               <span className="dn-g">≈{fmt(x.v, 0)}g</span>
               <span className="dn-p">{Math.round((x.v / total) * 100)}%</span>

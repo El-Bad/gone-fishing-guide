@@ -4,6 +4,7 @@ import { session, type Catch, type SessionRecord, type State } from "../session"
 import { dayLabel, duration, fmt, hm, lb, sessionWhen } from "../util";
 import { gambleNet, sumGold } from "../value";
 import { signed } from "../valueMode";
+import { avatarSrc } from "../util";
 
 
 function stats(cs: Catch[], start: number, end: number) {
@@ -121,7 +122,7 @@ export function Sessions({ s, current, now }: { s: State; current: Catch[]; now:
               <div className="screwrow">
                 {r.crew.map((c) => (
                   <span key={c.pid} className="screw" title={`${c.name}${c.n != null ? ` · ${c.n} fish` : ""}`}>
-                    {c.avatar ? <img className="sava" src={c.avatar} alt="" /> : <i style={{ background: c.color ?? "#888" }} />}{c.name}{c.n != null && <small> ×{c.n}</small>}
+                    {c.avatar ? <img className="sava" src={avatarSrc(c.avatar)} alt="" /> : <i style={{ background: c.color ?? "#888" }} />}{c.name}{c.n != null && <small> ×{c.n}</small>}
                   </span>
                 ))}
               </div>

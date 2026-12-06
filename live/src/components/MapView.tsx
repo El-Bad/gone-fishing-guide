@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { BAIT_SCORE, MAPS, loadMarkers, worldToPct, type MapId, type Marker } from "../gameData";
+import { BAIT_SCORE, MAPS, loadMarkers, worldToPct, type MapId, type MapInfo, type Marker } from "../gameData";
 import type { Catch, Gamble, Member } from "../session";
 import { clock, lb } from "../util";
 import { iconKind, MarkerIcon } from "./MapIcons";
 import { baitImgFor, enemyImgFor } from "../mapImages";
 import { CatchCard, cardOpensBelow } from "./CatchCard";
 import { MarkerCard } from "./MarkerCard";
+import { DepthLegend, ValueCard, ValueLegend } from "./ValueCard";
 
 interface Tab { id: MapId; name: string; color: string; on: boolean; count?: number; here?: boolean; pick: () => void }
 interface Props { map: MapId; catches: Catch[]; members: Record<string, Member>; focusId?: number | null; selected?: string | null; tabs?: Tab[]; overlay?: ReactNode; insetLeft?: number; stats?: ReactNode;
@@ -48,7 +49,7 @@ const BAIT_CHOICE_KEY = "gfl-baitshow";
 const MIN_BAIT_SCORE = 30; // by default only bait worth 30+ is shown (unscored spawns count as below)
 type Vis = Record<string, boolean>;
 const VIS_KEY = "gfl-mapview";
-const DEFAULT_VIS: Vis = { structure: true, custom: true, vehicle: true, bait: true, enemy: true, depth: true, heat: true, labels: true };
+const DEFAULT_VIS: Vis = { structure: true, custom: true, vehicle: true, bait: true, enemy: true, depth: true, heat: true, labels: true, value: false };
 const loadVis = (): Vis => { try { return { ...DEFAULT_VIS, ...JSON.parse(localStorage.getItem(VIS_KEY) || "{}") }; } catch { return { ...DEFAULT_VIS }; } };
 const START_ZOOM = 1.6; // one '+' step in from 'whole map'
 
@@ -57,8 +58,10 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
   const slack = useRef(0); // extra room to pan past the edges (so a catch card can be brought into view)
   const [pop, setPopRaw] = useState<number | null>(null); // catch whose detail card is open on the map
   const [mpop, setMpopRaw] = useState<number | null>(null); // map marker whose info card is open
-  const setPop = (v: number | null) => { setPopRaw(v); if (v != null) setMpopRaw(null); };
-  const setMpop = (v: number | null) => { setMpopRaw(v); if (v != null) setPopRaw(null); };
+  const [vpop, setVpopRaw] = useState<number | null>(null); // gold spot whose card is open
+  const setPop = (v: number | null) => { setPopRaw(v); if (v != null) { setMpopRaw(null); setVpopRaw(null); } };
+  const setMpop = (v: number | null) => { setMpopRaw(v); if (v != null) { setPopRaw(null); setVpopRaw(null); } };
+  const setVpop = (v: number | null) => { setVpopRaw(v); if (v != null) { setPopRaw(null); setMpopRaw(null); } };
   const [spotHl, setSpotHl] = useState<string | null>(null);
   const inset = useRef(insetLeft);
   inset.current = insetLeft;
@@ -67,6 +70,42 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
   const t = useRef({ s: 1, tx: 0, ty: 0, base: 0 });
   const touched = useRef(false); // user has panned/zoomed: stop auto-framing
   const [markers, setMarkers] = useState<Marker[]>([]);
+  const [info, setInfo] = useState<MapInfo | null>(null); // depth bands, gold spots
+  const extRef = useRef<[number, number, number, number]>([0, 0, 100, 100]); // charted area, % of the picture (may reach past it)
+  extRef.current = info?.ext ?? [0, 0, 100, 100];
+  const extStyle = (e?: [number, number, number, number]) => (e ? { left: `${e[0]}%`, top: `${e[1]}%`, width: `${e[2] - e[0]}%`, height: `${e[3] - e[1]}%`, right: "auto", bottom: "auto" } : {});
+  // ---- depth finder: hover anywhere to read the depth there (from <map>-depth.bin, loaded when first used)
+  const [finder, setFinder] = useState(false);
+  const gridRef = useRef<{ map: string; data: Uint8Array } | null>(null);
+  const readoutRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!finder || !info?.depthGrid || gridRef.current?.map === map) return;
+    let gone = false;
+    fetch(`/maps/${map}-depth.bin`).then((r) => r.arrayBuffer()).then((b) => { if (!gone) gridRef.current = { map, data: new Uint8Array(b) }; }).catch(() => {});
+    return () => { gone = true; };
+  }, [finder, map, info]);
+  const depthAt = (px: number, py: number): number | null | undefined => {
+    const g = info?.depthGrid, e = info?.ext ?? [0, 0, 100, 100], d = gridRef.current;
+    if (!g || !d || d.map !== map) return undefined; // not loaded yet
+    const gx = Math.floor((px - e[0]) / g.cell), gy = Math.floor((py - e[1]) / g.cell);
+    if (gx < 0 || gy < 0 || gx >= g.w || gy >= g.h) return null;
+    const v = d.data[gy * g.w + gx];
+    return v ? (v - 1) * g.unit : null;
+  };
+  const probe = (e: React.PointerEvent) => {
+    const r = readoutRef.current, inner = innerRef.current, v = viewRef.current;
+    if (!finder || !r || !inner || !v) return;
+    if ((e.target as HTMLElement).closest(".mapctl,.mapoverlay,.mapopts,.cpop,.maplegend")) { r.hidden = true; return; }
+    const ir = inner.getBoundingClientRect(), vr = v.getBoundingClientRect();
+    const d = depthAt(((e.clientX - ir.left) / ir.width) * 100, ((e.clientY - ir.top) / ir.height) * 100);
+    const bands = info?.depthBands ?? [];
+    const bi = d == null ? -1 : bands.findIndex(([lim]) => lim == null || d < lim);
+    r.hidden = false;
+    r.style.transform = `translate(${Math.round(e.clientX - vr.left + 16)}px,${Math.round(e.clientY - vr.top + 14)}px)`;
+    r.innerHTML = d === undefined ? "Loading depths…" : d == null ? "<span class=\"dnone\">No depth data here</span>"
+      : `<i style="background:${bands[bi]?.[1] ?? "#888"}"></i><b>≈${Math.round(d / 10) * 10 >= 1000 ? (Math.round(d / 50) * 50).toLocaleString() : Math.round(d / 10) * 10}</b><small>deep</small>`;
+    v.querySelectorAll(".dbands i").forEach((el, i) => el.classList.toggle("on", i === bi));
+  };
   const [vis, setVis] = useState<Vis>(loadVis); // everything on by default, like the field guide
   const toggle = (k: string) => setVis((v) => { const n = { ...v, [k]: !v[k] }; localStorage.setItem(VIS_KEY, JSON.stringify(n)); return n; });
   const [bait, setBait] = useState<string | null>(null);
@@ -93,7 +132,9 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
     centerOn((Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...ys) + Math.min(...ys)) / 2, Math.min(4, 70 / span), true);
   };
 
-  useEffect(() => { setBait(null); loadMarkers().then((m) => setMarkers(m[map]?.markers ?? [])); }, [map]);
+  useEffect(() => { setBait(null); setVpopRaw(null); loadMarkers().then((m) => { setMarkers(m[map]?.markers ?? []); setInfo(m[map] ?? null); }); }, [map]);
+  const value = info?.value;
+  const showValue = !!value && vis.value;
   const cats = useMemo(() => Object.keys(MK).filter((k) => markers.some((m) => m.c === k)), [markers]);
   const baits = useMemo(() => {
     const g = new Map<string, { label: string; n: number; score: number | null }>();
@@ -124,9 +165,15 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
     const mx = Math.min(140, vw * 0.15) + slack.current, my = Math.min(140, vh * 0.15) + slack.current;
     // zoomed in: the map's left edge may come right out to the middle of the area beside the feed,
     // so the empty space past the map's west side can be viewed (zoomed out keeps the small margin)
-    const maxLeft = Math.max(mx, inset.current + (vw - inset.current) * 0.5 + slack.current);
-    k.tx = W <= vw ? Math.min(Math.max(k.tx, -mx), vw - W + mx) : Math.min(Math.max(k.tx, vw - W - mx), maxLeft);
-    k.ty = W <= vh ? Math.min(Math.max(k.ty, -my), vh - W + my) : Math.min(Math.max(k.ty, vh - W - my), my);
+    // ...and past every edge as far as the charted area reaches (people fish out in the open sea beyond the picture):
+    // any point of it can be brought to the middle of the view
+    const [e0, e1, e2, e3] = extRef.current, midX = inset.current + (vw - inset.current) * 0.5;
+    const maxLeft = Math.max(mx, midX + slack.current, midX - (W * e0) / 100 + slack.current);
+    const minLeft = Math.min(vw - W - mx, midX - W - slack.current, midX - (W * e2) / 100 - slack.current);
+    const maxTop = Math.max(my, vh * 0.5 - (W * e1) / 100 + slack.current);
+    const minTop = Math.min(vh - W - my, vh * 0.5 - W - slack.current, vh * 0.5 - (W * e3) / 100 - slack.current);
+    k.tx = W <= vw ? Math.min(Math.max(k.tx, -mx), vw - W + mx) : Math.min(Math.max(k.tx, minLeft), maxLeft);
+    k.ty = W <= vh ? Math.min(Math.max(k.ty, -my), vh - W + my) : Math.min(Math.max(k.ty, minTop), maxTop);
   };
   const apply = () => {
     const inner = innerRef.current;
@@ -204,13 +251,13 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
     const touch = (e: Event) => { if (!inOverlay(e)) { touched.current = true; finishFly(); } }; // grabbing the map ends a glide
     v.addEventListener("wheel", touch, { passive: true }); v.addEventListener("pointerdown", touch); v.addEventListener("dblclick", touch);
     ro.observe(v);
-    const inOverlay = (e: Event) => !!(e.target as HTMLElement).closest(".mapoverlay,.mapopts");
+    const inOverlay = (e: Event) => !!(e.target as HTMLElement).closest(".mapoverlay,.mapopts,.maplegend");
     const onWheel = (e: WheelEvent) => { if (inOverlay(e)) return; e.preventDefault(); const r = v.getBoundingClientRect(); const d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY; zoomAt(t.current.s * Math.exp(-d * 0.0018), e.clientX - r.left, e.clientY - r.top); };
     v.addEventListener("wheel", onWheel, { passive: false });
     const ptrs = new Map<number, { x: number; y: number }>();
     let last = { x: 0, y: 0 }, pinch: { d: number; s: number } | null = null, downAt = { x: -99, y: -99 };
     const down = (e: PointerEvent) => {
-      if ((e.target as HTMLElement).closest(".mapctl,.mapoverlay,.mapopts,.cdot,.cpop,.mk")) return;
+      if ((e.target as HTMLElement).closest(".mapctl,.mapoverlay,.mapopts,.cdot,.cpop,.mk,.vspot,.vareas path,.maplegend")) return;
       downAt = { x: e.clientX, y: e.clientY };
       ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); v.setPointerCapture(e.pointerId); last = { x: e.clientX, y: e.clientY }; v.classList.add("dragging");
       if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: t.current.s }; }
@@ -224,8 +271,8 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
     const up = (e: PointerEvent) => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; if (!ptrs.size) v.classList.remove("dragging"); else last = [...ptrs.values()][0]; };
     // a click on the bare map (not the end of a drag) closes a catch card; double-click does nothing
     const dbl = (e: MouseEvent) => {
-      if ((e.target as HTMLElement).closest(".mapctl,.mapoverlay,.mapopts,.cdot,.cpop,.mk")) return;
-      if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 5) { setPop(null); setMpop(null); }
+      if ((e.target as HTMLElement).closest(".mapctl,.mapoverlay,.mapopts,.cdot,.cpop,.mk,.vspot,.vareas path,.maplegend")) return;
+      if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 5) { setPop(null); setMpop(null); setVpopRaw(null); }
     };
     v.addEventListener("pointerdown", down); v.addEventListener("pointermove", move); v.addEventListener("pointerup", up); v.addEventListener("pointercancel", up); v.addEventListener("click", dbl);
     return () => { cancelAnimationFrame(intro); if (fly.current) cancelAnimationFrame(fly.current.raf); fly.current = null; ro.disconnect(); v.removeEventListener("wheel", touch); v.removeEventListener("pointerdown", touch); v.removeEventListener("dblclick", touch); v.removeEventListener("wheel", onWheel); v.removeEventListener("pointerdown", down); v.removeEventListener("pointermove", move); v.removeEventListener("pointerup", up); v.removeEventListener("pointercancel", up); v.removeEventListener("click", dbl); };
@@ -265,7 +312,7 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spot?.n, markers]);
   useLayoutEffect(() => {
-    if ((pop == null && mpop == null) || fly.current) return; // a glide is already bringing it into view
+    if ((pop == null && mpop == null && vpop == null) || fly.current) return; // a glide is already bringing it into view
     const v = viewRef.current, card = cardRef.current?.querySelector(".cpop") as HTMLElement | null;
     if (!v || !card) return;
     const vr = v.getBoundingClientRect(), cr = card.getBoundingClientRect(), m = 10;
@@ -277,14 +324,14 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
     const k = t.current;
     goTo(k.s, k.tx + dx, k.ty + dy, true, Math.max(Math.abs(dx), Math.abs(dy)) + 40);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pop, mpop]);
+  }, [pop, mpop, vpop]);
   useEffect(() => {
-    if (pop == null && mpop == null) return;
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") { setPop(null); setMpop(null); } };
+    if (pop == null && mpop == null && vpop == null) return;
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") { setPop(null); setMpop(null); setVpopRaw(null); } };
     addEventListener("keydown", k);
     return () => removeEventListener("keydown", k);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pop, mpop]);
+  }, [pop, mpop, vpop]);
 
   const describe = (c: Catch) => `${members[c.pid]?.name ?? c.pid}: ${c.fish} · ${lb(c.weight)} · ${c.bait ?? "?"}${c.depth != null ? ` · depth ${Math.round(c.depth)}` : ""} · day ${c.day} · ${clock(c.at)}`;
 
@@ -294,11 +341,25 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
         {tabs.length ? <MapPicker tabs={tabs} /> : <h2>{MAPS[map].name}</h2>}
         {stats}
       </div>
-      <div className="mapview" ref={viewRef}>
+      <div className={`mapview${finder ? " finding" : ""}`} ref={viewRef} onPointerMove={finder ? probe : undefined} onPointerLeave={() => { if (readoutRef.current) readoutRef.current.hidden = true; }}>
         <div className="mapclip">
         <div className="mapinner" ref={innerRef}>
           <img className="bg" src={`/maps/${map}.webp`} alt={`Top-down map of the ${MAPS[map].name}`} draggable={false} />
-          <img className="depth" src={`/maps/${map}-depth.webp`} alt="" draggable={false} style={{ opacity: vis.heat ? 0.6 : 0 }} />
+          <img className="depth" src={`/maps/${map}-depth.webp`} alt="" draggable={false} style={{ ...extStyle(info?.ext), opacity: vis.heat || finder ? 0.6 : 0 }} />
+          {showValue && (
+            <svg className="vareas" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+              {value.spots.map((sp, i) => (
+                <path key={i} className={vpop === i ? "on" : ""} d={sp.poly.map((r) => `M${r.map(([x, y]) => `${x} ${y}`).join("L")}Z`).join("")}
+                  onClick={() => setVpop(vpop === i ? null : i)}><title>{`Gold spot #${sp.rank}: ≈${sp.gph} gold/hour${sp.baits[0] ? ` · best bait ${sp.baits[0].b}` : ""}`}</title></path>
+              ))}
+            </svg>
+          )}
+          {showValue && value.spots.map((sp, i) => (
+            <button key={i} className={`vspot${vpop === i ? " on" : ""}`} style={{ left: `${sp.x}%`, top: `${sp.y}%` }}
+              title={`Gold spot #${sp.rank}: ≈${sp.gph} gold/hour${sp.baits[0] ? ` · best bait ${sp.baits[0].b}` : ""}`} onClick={() => setVpop(vpop === i ? null : i)}>
+              {sp.rank}<small>{sp.gph >= 1000 ? `${(sp.gph / 1000).toFixed(1)}k` : sp.gph}/h</small>
+            </button>
+          ))}
           {markers.map((m, i) => {
             const hl = bait != null && m.c === "bait" && baitKey(m.l) === bait;
             if ((!vis[m.c] || (m.c === "bait" && hiddenBait.has(baitKey(m.l)))) && !hl) return null;
@@ -335,6 +396,7 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
               const mk = markers[mpop];
               return <MarkerCard m={mk} kind={iconKind(mk)} gambles={gambles} onClose={() => setMpop(null)} />;
             })()}
+            {showValue && vpop != null && value.spots[vpop] && <ValueCard s={value.spots[vpop]} v={value} onClose={() => setVpopRaw(null)} />}
           </div>
         </div>
         <div className="mapopts" style={{ left: (toolsLeft ?? insetLeft) + 10 }}>
@@ -342,7 +404,9 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
             ? <button key={k} className="tg" style={{ ["--c" as string]: MK[k][1] }} aria-pressed={vis[k]} onClick={() => toggle(k)}><i />{MK[k][0]}</button>
             : (
               <span key={k} className="tgsplit" ref={baitRef} style={{ ["--c" as string]: MK[k][1] }}>
-                <button className="tg" aria-pressed={vis[k]} onClick={() => toggle(k)}><i />{MK[k][0]}{hiddenBait.size > 0 && baits.some(([b]) => hiddenBait.has(b)) ? <small className="cnt">{baits.filter(([b]) => !hiddenBait.has(b)).length}/{baits.length}</small> : null}</button>
+                <button className="tg" aria-pressed={vis[k]} onClick={() => toggle(k)}
+                  title={`${vis[k] ? "Hide" : "Show"} bait spawns. ${baits.filter(([b]) => !hiddenBait.has(b)).length} of the ${baits.length} kinds of bait that spawn on this map are shown${hiddenBait.size ? ` (by default only bait worth ${MIN_BAIT_SCORE}+ is shown)` : ""}. Use ▾ to pick which.`}>
+                  <i />{MK[k][0]}{hiddenBait.size > 0 && baits.some(([b]) => hiddenBait.has(b)) ? <small className="cnt">{baits.filter(([b]) => !hiddenBait.has(b)).length}/{baits.length}</small> : null}</button>
                 <button className="tg caret" aria-pressed={vis[k]} aria-haspopup="true" aria-expanded={baitOpen} title="Choose which bait spawns to show" onClick={() => setBaitOpen((o) => !o)}>▾</button>
                 {baitOpen && (
                   <div className="baitmenu" role="group" aria-label="Bait spawns to show">
@@ -367,12 +431,27 @@ export function MapView({ map, catches, members, focusId, selected, tabs = [], o
               </span>
             ))}
           <button className="tg" style={{ ["--c" as string]: "#facc15" }} aria-pressed={vis.heat} onClick={() => toggle("heat")}>Depth chart</button>
+          {value && <button className="tg" style={{ ["--c" as string]: "#f59e0b" }} aria-pressed={vis.value} onClick={() => toggle("value")}
+            title="Where people make the most gold per hour on this map, and the best bait there">Gold spots</button>}
           <button className="tg" aria-pressed={vis.labels} onClick={() => toggle("labels")}>Labels</button>
         </div>
+        {finder && <div className="dreadout" ref={readoutRef} hidden />}
+        {(showValue || (finder && info?.depthBands)) && (
+          <div className="maplegends" style={{ left: (toolsLeft ?? insetLeft) + 10 }}>
+            {finder && info?.depthBands && <DepthLegend bands={info.depthBands} />}
+            {showValue && <ValueLegend v={value} />}
+          </div>
+        )}
         <div className="mapctl">
           <button title="Zoom in" onClick={() => { touched.current = true; const v = viewRef.current!; zoomAt(fly.current ? fly.current.to.s * 1.6 : t.current.s * 1.6, v.clientWidth / 2, v.clientHeight / 2, true); }}>+</button>
           <button title="Zoom out" onClick={() => { touched.current = true; const v = viewRef.current!; zoomAt(fly.current ? fly.current.to.s / 1.6 : t.current.s / 1.6, v.clientWidth / 2, v.clientHeight / 2, true); }}>−</button>
           <button title="Whole map" onClick={() => { touched.current = true; fit(true); }}>⤢</button>
+          {info?.depthGrid && (
+            <button className={`dfind${finder ? " on" : ""}`} aria-pressed={finder} title={finder ? "Depth finder on: hover the map to read the depth there · click to turn off" : "Depth finder: hover the map to read the depth there"}
+              onClick={() => setFinder((f) => !f)}>
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3v6l4 3" /><path d="M3.5 9a5.5 5.5 0 1 0 11 0 5.5 5.5 0 0 0-11 0" opacity=".55" /><path d="M1 9a8 8 0 1 0 16 0" opacity=".3" /></svg>
+            </button>
+          )}
         </div>
       </div>
     </div>

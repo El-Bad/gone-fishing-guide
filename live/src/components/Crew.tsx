@@ -10,6 +10,7 @@ import { setValueMode, signed, useValueMode, valueOf, VALUE_MODES, type ValueMod
 import { session, type Catch, type Gamble, type Member, type State } from "../session";
 import { clock, fmt, lb } from "../util";
 import { gambleNet, sumGold } from "../value";
+import { avatarSrc } from "../util";
 
 interface Props {
   s: State; catches: Catch[]; gambles: Gamble[]; now: number; selected: string | null; onSelect: (pid: string | null) => void;
@@ -161,7 +162,7 @@ function PlayerCard({ m, cs, gs, rank, sort, vmode, wmode, v, share, now, select
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), onClick())} title="Show only this player's catches">
       <div className="phead">
         <span className="prank" title={`${ordinal(rank)} place by ${sort === "value" ? `${vmode} gold` : sort}`}><span>#{rank}</span></span>
-        {m.avatar ? <img src={m.avatar} alt="" referrerPolicy="no-referrer" /> : <span className="ph" style={{ background: m.color }} />}
+        {m.avatar ? <img src={avatarSrc(m.avatar)} alt="" referrerPolicy="no-referrer" /> : <span className="ph" style={{ background: m.color }} />}
         <div className="who">
           <div className="wholine">
           <b>{m.name}</b>

@@ -6,6 +6,7 @@ import { fishImg } from "../fishImage";
 import { dateFmt, lb } from "../util";
 import { useModal } from "./GambleChart";
 import { OverlayScroll } from "./OverlayScroll";
+import { avatarSrc } from "../util";
 
 /**
  * A species' leaderboard (gonefishing.gg's data), with one catch highlighted and scrolled to.
@@ -106,7 +107,7 @@ export function LeaderboardModal({ fish, catchId, seasonRank, onClose }: { fish:
               return (
                 <div key={e.id} ref={me ? hot : undefined} className={`lbm-row${me ? " me" : ""}`}>
                   <span className="lbm-rank">{e.rank.toLocaleString("en-US")}</span>
-                  <span className="lbm-who">{e.avatar ? <img src={e.avatar} alt="" referrerPolicy="no-referrer" loading="lazy" /> : <i />}<b>{e.playername ?? "?"}</b></span>
+                  <span className="lbm-who">{e.avatar ? <img src={avatarSrc(e.avatar)} alt="" referrerPolicy="no-referrer" loading="lazy" /> : <i />}<b>{e.playername ?? "?"}</b></span>
                   <span className="lbm-map">{mid ? <span className="md" style={{ background: MAPS[mid].color }}>{MAPS[mid].code}</span> : null}{e.map?.replace(/^The /, "")}{e.jw && <span className="sb-jw lbm-jw">JW</span>}</span>
                   <span className="lbm-w">{lb(+e.weight)}</span>
                   <span className="lbm-when">{when(e.created_at)}</span>

@@ -11,6 +11,7 @@ import { baseGold, catchGold } from "../value";
 import { Ago } from "./Ago";
 import { ValueCurve } from "./ValueCurve";
 import { CatchLink, usePixelSnap } from "./FishLink";
+import { avatarSrc } from "../util";
 
 /** a card opens below its spot when that's near the top of the map (otherwise above); MapView centres it to match */
 export const cardOpensBelow = (yPct: number) => yPct < 30;
@@ -51,7 +52,7 @@ export function CatchCard({ c, m, x, y, onClose }: { c: Catch; m?: Member; x: nu
       </div>
       <ValueCurve fish={c.fish} weight={c.weight} mult={c.mult} exactPct={sz?.pct ?? null} band={sz?.k ?? null} />
       <dl className="cpop-grid">
-        <div><dt>Caught by</dt><dd className="cpop-who">{m?.avatar ? <img src={m.avatar} alt="" referrerPolicy="no-referrer" /> : <i />}{m?.name ?? c.pid}</dd></div>
+        <div><dt>Caught by</dt><dd className="cpop-who">{m?.avatar ? <img src={avatarSrc(m.avatar)} alt="" referrerPolicy="no-referrer" /> : <i />}{m?.name ?? c.pid}</dd></div>
         <div><dt>When</dt><dd>{clock(c.at)} · <Ago t={c.at} /></dd></div>
         <div><dt>Bait</dt><dd>{c.bait ?? "—"}{c.score != null && <small> score {fmt(c.score, 0)}</small>}</dd></div>
         <div><dt>Depth</dt><dd>{c.depth != null ? fmt(c.depth, 0) : "—"}</dd></div>

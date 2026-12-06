@@ -401,7 +401,7 @@ a.btn{text-decoration:none;color:inherit}
 .sidetoggle{justify-self:start}
 
 /* catch feed: the fish's picture on the right of each row */
-.mapoverlay{width:400px}
+.mapoverlay{width:440px}
 .fi{grid-template-columns:32px minmax(0,1fr) 64px}
 .fpic{grid-row:1/3;grid-column:3;align-self:center;justify-self:end;width:64px;height:34px;object-fit:contain;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
 
@@ -977,6 +977,10 @@ button.fi.fgam{cursor:pointer}
 .wholine b{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 14.5px var(--font-display)}
 .wholine .tag{flex:none;align-self:center}
 .wholine .sub{flex:1;min-width:0;font-size:11.5px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* status on its own line under the name: it never runs into the gold */
+.phead .who .wholine{flex-wrap:wrap;row-gap:5px}
+.phead .who .wholine .sub{flex:1 0 100%;max-width:100%;line-height:1.35;padding-bottom:2px}
+.pcard .who{min-width:0;overflow:hidden}
 .pcard .who .share{display:block;width:100%;height:3px;margin:0}
 .pquick{margin-top:3px}
 .pcard{padding-top:5px;padding-bottom:5px}
@@ -1201,3 +1205,68 @@ button.lbbadge:hover{filter:brightness(1.2)}
 .fday{white-space:nowrap;flex-wrap:nowrap}
 .fday-d,.fday .md{flex:none}
 .fdaystats{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+
+/* a newer version is deployed: small floating prompt, bottom centre */
+.updtoast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:1000;display:flex;align-items:center;gap:10px;padding:8px 8px 8px 14px;border-radius:10px;background:#0f1b24;border:1px solid var(--accent,#2dd4bf);box-shadow:0 8px 28px rgba(0,0,0,.5);font:600 13px var(--font-display);color:#e6f1f5;animation:updin .25s ease-out}
+.updtoast .btn{padding:4px 12px}
+.updx{border:0;background:none;color:var(--muted);cursor:pointer;font-size:12px;padding:4px 6px}
+.updx:hover{color:#fff}
+@keyframes updin{from{opacity:0;transform:translate(-50%,10px)}}
+
+/* ---- gold spots layer (scripts/value_map.py) + map legends */
+.vareas{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:1}
+.vareas path{fill:rgba(250,204,21,.28);stroke:#facc15;stroke-width:2.5px;vector-effect:non-scaling-stroke;stroke-linejoin:round;pointer-events:visiblePainted;cursor:pointer;filter:drop-shadow(0 0 2px rgba(0,0,0,.8))}
+.vareas path:hover,.vareas path.on{fill:rgba(250,204,21,.42);stroke:#fde68a}
+.vspot{position:absolute;z-index:2;transform:translate(-50%,-50%);display:inline-flex;align-items:baseline;gap:4px;padding:2px 8px 2px 7px;border-radius:999px;border:2px solid #fff;background:#f59e0b;color:#1c1004;font:800 13px var(--font-display);cursor:pointer;box-shadow:0 1px 5px rgba(0,0,0,.7);white-space:nowrap}
+.vspot small{font:700 10.5px var(--font-mono)}
+.vspot:hover,.vspot.on{background:#fbbf24}
+.vrank{background:#f59e0b;color:#1c1004;font:800 15px var(--font-display);border-color:#fff}
+.vbait{display:grid;grid-template-columns:28px 1fr auto;column-gap:8px;align-items:center}
+.cardinner .vbait img{width:28px;height:28px;object-fit:contain;border-radius:6px;background:radial-gradient(circle at 50% 42%,#fbf8ef,#d8d1bf 70%,#b9b09a);grid-row:span 2}
+.vbait>span:first-child{grid-row:span 2}
+.vbait b{font:700 13px var(--font-display)}
+.vbait .vgph{font:700 12px var(--font-mono);color:#fbbf24;text-align:right}
+.vbait small{grid-column:2/4;color:var(--muted);font-size:11px}
+.vfish{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12px}
+.vfish span{display:inline-flex;align-items:center;gap:4px}
+.vfish img{width:22px;height:22px;object-fit:contain}
+.vfish small{color:var(--muted);font:500 10.5px var(--font-mono)}
+.vnote{font-size:11px;line-height:1.4;margin:7px 0 0;border-top:1px solid rgba(255,255,255,.07);padding-top:6px}
+.maplegends{position:absolute;bottom:10px;z-index:7;display:flex;gap:8px;align-items:flex-end;pointer-events:none;max-width:calc(100% - 80px);flex-wrap:wrap}
+.maplegend{pointer-events:auto;background:rgba(10,14,16,.9);border:1px solid rgba(255,255,255,.22);border-radius:8px;padding:7px 10px 8px;box-shadow:0 2px 8px rgba(0,0,0,.5);display:grid;gap:4px;font-size:11.5px;color:#e5ebe8}
+.maplegend>b{font:700 12px var(--font-display)}
+.maplegend small{color:var(--muted)}
+.maplegend .eyebrow{margin-top:3px}
+.dlegend{width:240px}
+.dbands{display:flex;height:10px;border-radius:3px;overflow:hidden}
+.dbands i{flex:1}
+.dlabels{position:relative;height:12px;font:500 10px var(--font-mono);color:var(--muted)}
+.dlabels span{position:absolute;transform:translateX(-50%)}
+.dlabels span:first-child{transform:none}
+.vlegend{width:230px}
+.vscale{display:grid;grid-template-columns:auto 1fr auto;gap:6px;align-items:center;font:500 10px var(--font-mono);color:var(--muted)}
+.vkey{display:flex;align-items:center;gap:7px;color:#e5ebe8}
+.vkey i{width:22px;height:13px;border-radius:3px;background:rgba(250,204,21,.28);border:2px solid #facc15;flex:none}
+.vlegend ol{margin:0;padding:0;list-style:none;display:grid;gap:2px;counter-reset:vb}
+.vlegend li{display:grid;grid-template-columns:auto 1fr auto auto;gap:5px;align-items:baseline;counter-increment:vb}
+.vlegend li::before{content:counter(vb);font:600 10px var(--font-mono);color:var(--muted)}
+.vlegend li b{font:700 11.5px var(--font-mono);color:#fbbf24}
+
+/* depth finder */
+.mapctl button.dfind{display:grid;place-items:center}
+.mapctl button.dfind svg{fill:none;stroke:#cbd5e1;stroke-width:1.6;stroke-linecap:round}
+.mapctl button.dfind.on{background:#0369a1;border-color:#7dd3fc}
+.mapctl button.dfind.on svg{stroke:#fff}
+.mapview.finding,.mapview.finding .mapinner{cursor:crosshair}
+.dreadout{position:absolute;left:0;top:0;z-index:9;pointer-events:none;display:flex;align-items:center;gap:6px;padding:4px 9px;border-radius:7px;background:rgba(8,12,14,.92);border:1px solid rgba(255,255,255,.25);box-shadow:0 3px 10px rgba(0,0,0,.5);font-size:12px;color:#e5ebe8;white-space:nowrap}
+.dreadout[hidden]{display:none}
+.dreadout i{width:12px;height:12px;border-radius:3px;border:1px solid rgba(255,255,255,.6)}
+.dreadout b{font:700 13px var(--font-mono)}
+.dreadout small{color:var(--muted)}
+.dreadout .dnone{color:var(--muted)}
+.dbands i.on{outline:2px solid #fff;outline-offset:-1px;position:relative;z-index:1;transform:scaleY(1.5)}
+/* feed rows: the fish's numbers never run under the bait/time column; a long bait name is cut short (hover for it) */
+.fi>.fl2{overflow:hidden}
+.fi>.fr2{display:flex;justify-content:flex-end;max-width:170px}
+.fi .fbait{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fi .fago{flex:none;white-space:pre}

@@ -1,8 +1,8 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState } from "react";
 import { Ago } from "./Ago";
 import { OverlayScroll } from "./OverlayScroll";
 import { fishImg } from "../fishImage";
-import { FISH, MAPS, mapId, tierLabel } from "../gameData";
+import { BAIT, FISH, MAPS, mapId, tierLabel } from "../gameData";
 import type { Catch, Gamble, Member } from "../session";
 import { clock, fmt, lb } from "../util";
 import { catchGold, gambleNet, sumGold } from "../value";
@@ -10,6 +10,7 @@ import { signed } from "../valueMode";
 import { sizeOfRanked } from "../size";
 import { useCatchRanks } from "../catchRanks";
 import { useRecordRank } from "../records";
+import { avatarSrc } from "../util";
 
 const tierKey = (fish: string) => {
   const f = FISH[fish];
@@ -24,14 +25,15 @@ interface Props { catches: Catch[]; gambles: Gamble[]; members: Record<string, M
   onGamble?: (map: string) => void }
 
 export function Feed({ catches, gambles, members, selected, onPick, open, onToggle, onExpand, onGamble }: Props) {
-  // catches and gambles in one timeline; a gamble has no in-game day, so it takes the day + map of that
-  // player's catch just before it (else anyone's)
+  // catches and gambles in one timeline; a gamble has no in-game day, so it takes the day + map of the crew's
+  // newest catch before it (everyone in a game shares the day; the gambler's own last catch may be from the day before)
   const list = useMemo(() => {
     const cs = selected ? catches.filter((c) => c.pid === selected) : catches;
     const gs = selected ? gambles.filter((g) => g.pid === selected) : gambles;
+    const byTime = [...catches].sort((a, b) => b.at - a.at);
     const where = (g: Gamble) => {
-      const before = catches.filter((c) => c.at <= g.at && c.sid === g.sid);
-      const c = before.find((x) => x.pid === g.pid) ?? before[0] ?? catches[catches.length - 1];
+      const same = byTime.filter((c) => c.sid === g.sid);
+      const c = same.find((x) => x.at <= g.at) ?? same[same.length - 1];
       return { day: c?.day ?? 0, map: c?.map ?? "" };
     };
     const items: Item[] = [...cs.map((c) => ({ kind: "catch" as const, c, at: c.at })), ...gs.map((g) => ({ kind: "gamble" as const, g, at: g.at, ...where(g) }))];
@@ -116,7 +118,7 @@ const FeedRow = memo(function FeedRow({ c, m, onPick }: { c: Catch; m?: Member; 
         {c.depth != null && <span className="fdep">↓{fmt(c.depth, 0)}</span>}
       </span>
       <Who m={m} pid={c.pid} />
-      <span className="fr2">{c.bait ?? "—"}{c.score != null ? ` ${fmt(c.score, 0)}` : ""} · <span className="fago"><Ago t={c.at} /></span></span>
+      <span className="fr2"><span className="fbait" title={baitTip(c)}>{c.bait ?? "—"}{c.score != null ? ` ${fmt(c.score, 0)}` : ""}</span><span className="fago"> · <Ago t={c.at} /></span></span>
       <Avatar m={m} />
       {sz && <span className="frec"><i style={{ width: `${Math.max(3, Math.sqrt(sz.vsRecord) * 100)}%` }} /></span>}
     </button>
@@ -146,10 +148,23 @@ const GambleRow = memo(function GambleRow({ g, m, map, onGamble }: { g: Gamble; 
   );
 });
 
+/** hovering the bait: what it is (field guide) and how good this one was */
+function baitTip(c: Catch) {
+  if (!c.bait) return "No bait recorded";
+  const info = BAIT[c.bait.toLowerCase()] ?? Object.values(BAIT).find((b) => b.name.toLowerCase() === c.bait!.toLowerCase());
+  return [`Bait: ${c.bait}${c.score != null ? ` · this one scored ${fmt(c.score, 0)}` : ""}`,
+    info ? `Usual bait value ${info.score}${info.tier ? ` (${info.tier.t}: ${info.tier.d.toLowerCase()})` : ""} · ${fmt(info.catches, 0)} catches recorded, ${info.species} species` : "",
+    info?.note ?? ""].filter(Boolean).join("\n");
+}
+
 const Who = ({ m, pid }: { m?: Member; pid: string }) => <span className="fr1"><span className="fwho">{m?.name ?? pid}<i /></span></span>;
-const Avatar = ({ m }: { m?: Member }) => (m?.avatar
-  ? <img className="fava" src={m.avatar} alt="" referrerPolicy="no-referrer" loading="lazy" />
-  : <span className="fava">{(m?.name ?? "?").charAt(0).toUpperCase()}</span>);
+/** the player's Steam picture; their initial on their colour if there's none or it won't load */
+function Avatar({ m }: { m?: Member }) {
+  const [broken, setBroken] = useState(false);
+  return m?.avatar && !broken
+    ? <img className="fava" src={avatarSrc(m.avatar)} alt="" referrerPolicy="no-referrer" loading="lazy" onError={() => setBroken(true)} />
+    : <span className="fava" style={m?.color ? { background: m.color, color: "#0b0f11" } : undefined}>{(m?.name ?? "?").charAt(0).toUpperCase()}</span>;
+}
 
 /** the fish's picture (gonefishing.gg art); hidden if there isn't one */
 function FishPic({ name }: { name: string }) {

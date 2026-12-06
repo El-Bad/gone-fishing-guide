@@ -67,3 +67,10 @@ const HM = { hour: "numeric", minute: "2-digit" } as const;
 export const hm = (t: number) => dateFmt(HM).format(t);
 /** when a session took place: "Thu, Dec 3 · 7:02 PM – 9:40 PM" */
 export const sessionWhen = (start: number, end: number) => `${dayLabel(start)} · ${hm(start)} – ${hm(end)}`;
+
+/** Steam avatars go through our own site (/gf-av/, worker/index.ts): some browsers' tracking protection blocks
+ * images from avatars.steamstatic.com, which left question marks where the pictures should be */
+export const avatarSrc = (u?: string | null) => {
+  const m = u?.match(/^https?:\/\/avatars\.(?:steamstatic|akamai\.steamstatic|cloudflare\.steamstatic)\.com\/([0-9a-f]{40}(?:_full|_medium)?\.jpg)$/i);
+  return m ? `/gf-av/${m[1]}` : u ?? undefined;
+};

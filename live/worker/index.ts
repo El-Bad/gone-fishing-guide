@@ -6,7 +6,7 @@
 
 import { handleLobby } from "./lobby";
 
-interface Env { ASSETS: Fetcher; DB: D1Database }
+interface Env { ASSETS: Fetcher; DB: D1Database; LOBBY_ORIGIN?: string }
 
 const UPSTREAM = "https://gonefishing.gg/api/";
 const UA = "GONE Fishing session tracker (+https://github.com/El-Bad/gone-fishing-guide)";
@@ -23,8 +23,13 @@ function ttl(path: string): number {
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
-    if (url.pathname === "/lobby" || url.pathname === "/sessions" || url.pathname === "/session") return handleLobby(req, env.DB, ctx); // shared lobbies (worker/lobby.ts)
+    if (url.pathname === "/lobby" || url.pathname === "/sessions" || url.pathname === "/session") {
+      // LOBBY_ORIGIN set: the lobby store is hosted elsewhere for now (D1 over its free quota), pass these through
+      if (env.LOBBY_ORIGIN) return fetch(new Request(env.LOBBY_ORIGIN + url.pathname + url.search, req));
+      return handleLobby(req, env.DB, ctx); // shared lobbies (worker/lobby.ts)
+    }
     if (url.pathname.startsWith("/gf-img/")) return fishImage(url, ctx);
+    if (url.pathname.startsWith("/gf-av/")) return avatar(url, ctx);
     if (!url.pathname.startsWith("/gf-api/")) return env.ASSETS.fetch(req);
     if (req.method !== "GET") return new Response("GET only", { status: 405 });
 
@@ -76,6 +81,28 @@ async function fishImage(url: URL, ctx: ExecutionContext): Promise<Response> {
   const res = new Response(ok ? up.body : null, { status: ok ? 200 : 404, headers: {
     "Content-Type": ok ? up.headers.get("Content-Type")! : "text/plain",
     "Cache-Control": ok ? "public, max-age=2592000, immutable" : "public, max-age=3600",
+  } });
+  ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}
+
+/**
+ * /gf-av/<hash>[_full|_medium].jpg: a Steam avatar, served from this site (some browsers' tracking protection blocks
+ * avatars.steamstatic.com, which showed as question marks). Cached at the edge for a week.
+ */
+async function avatar(url: URL, ctx: ExecutionContext): Promise<Response> {
+  const m = url.pathname.slice("/gf-av/".length).match(/^([0-9a-f]{40}(?:_full|_medium)?\.jpg)$/i);
+  if (!m) return new Response("Not an avatar", { status: 404 });
+  const upstream = `https://avatars.steamstatic.com/${m[1]}`;
+  const cache = caches.default;
+  const key = new Request(upstream, { method: "GET" });
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const up = await fetch(upstream, { headers: { "User-Agent": UA } });
+  const ok = up.ok && (up.headers.get("Content-Type") ?? "").startsWith("image/");
+  const res = new Response(ok ? up.body : null, { status: ok ? 200 : 404, headers: {
+    "Content-Type": ok ? up.headers.get("Content-Type")! : "text/plain",
+    "Cache-Control": ok ? "public, max-age=604800" : "public, max-age=600",
   } });
   ctx.waitUntil(cache.put(key, res.clone()));
   return res;

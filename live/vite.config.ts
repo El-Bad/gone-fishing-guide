@@ -5,8 +5,15 @@ import react from "@vitejs/plugin-react";
 // Read-only allow-list: only what this app uses (profiles, catch logs, single catches, the live catch stream).
 const ALLOW = /^\/gf-api\/(player\/|catch\/\d+$|liveview\/recent|livegamble\/recent|leaderboard\?|species\?|seasons|challenges)/;
 
+// each build gets an id: baked into the page, and written to /version.json so open pages can see a newer one
+const BUILD = new Date().toISOString();
+const versionFile = { name: "version-file", apply: "build" as const, generateBundle(this: { emitFile: (f: { type: "asset"; fileName: string; source: string }) => void }) {
+  this.emitFile({ type: "asset", fileName: "version.json", source: JSON.stringify({ build: BUILD }) });
+} };
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), versionFile],
+  define: { __BUILD__: JSON.stringify(BUILD) },
   // live/public is filled by scripts/prepare-public.mjs (map images from ../source/maps + the field guide)
   publicDir: "public",
   server: {
@@ -27,6 +34,8 @@ export default defineConfig({
         },
         headers: { "User-Agent": "GONE Fishing field guide (local session tracker)", Accept: "image/webp,image/png" },
       },
+      // Steam avatars from our own origin (the Worker does the same; some browsers block avatars.steamstatic.com)
+      "/gf-av": { target: "https://avatars.steamstatic.com", changeOrigin: true, rewrite: (p) => p.replace(/^\/gf-av/, "") },
       "/gf-api": {
         target: "https://gonefishing.gg",
         changeOrigin: true,

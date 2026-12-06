@@ -12,7 +12,7 @@ const pub = join(live, "public");
 mkdirSync(join(pub, "maps"), { recursive: true });
 let n = 0;
 for (const f of readdirSync(join(root, "source", "maps"))) {
-  if (/\.(webp)$/.test(f) || f === "maps.json") { copyFileSync(join(root, "source", "maps", f), join(pub, "maps", f)); n++; }
+  if (/\.(webp|bin)$/.test(f) || f === "maps.json") { copyFileSync(join(root, "source", "maps", f), join(pub, "maps", f)); n++; }
 }
 const guide = join(root, "GONE-Fishing-Field-Guide.html");
 if (existsSync(guide)) {

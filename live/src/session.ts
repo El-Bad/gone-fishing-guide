@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { api, cacheReady, type ApiGamble, type ApiLogCatch, type ApiPlayer, type CatchDetail, type StreamCatch, type StreamGamble } from "./api";
-import { evidence, sessionStartFrom, verdict, type Evidence, type Pt, type Verdict } from "./detect";
+import { emptyEvidence, evidence, sessionStartFrom, upgrades, verdict, type Evidence, type Pt, type Verdict } from "./detect";
 import { kvGet, kvSet } from "./store";
 import { getLobby, getSession, getSessions, publishLobby, type CatchRow, type Extra, type GambleRow, type SharedLobby, type SharedSession, type SharedSummary } from "./lobby";
 
@@ -52,7 +52,7 @@ const fromStream = (c: StreamCatch): Catch => ({
   id: c.id, pid: String(c.profileId), fish: c.fishtype, weight: +c.weight, map: c.map, day: +c.daycaught || 0, bait: c.bait, score: c.baitscore,
   at: Date.parse(c.createdAt), line: c.linelevel, rod: c.rodlevel, sinker: c.sinkerlevel,
 });
-const pt = (c: Catch): Pt => ({ at: c.at, map: c.map, day: c.day });
+const pt = (c: Catch): Pt => ({ at: c.at, map: c.map, day: c.day, ...(c.line != null && c.rod != null && c.sinker != null ? { g: { line: c.line, rod: c.rod, sinker: c.sinker } } : {}) });
 const fromApiGamble = (pid: string, g: ApiGamble): Gamble => ({ id: g.id, pid, fish: g.fish_type, before: +g.before_price, after: +g.after_price, at: Date.parse(g.created_at) });
 const fromStreamGamble = (g: StreamGamble): Gamble => ({ id: g.id, pid: String(g.profileId), fish: g.fishType, before: +g.beforePrice, after: +g.afterPrice, at: Date.parse(g.createdAt) });
 
@@ -95,7 +95,7 @@ class SessionStore {
     const members: Record<string, Member> = { [meId]: { pid: meId, name: "You", color: ME_COLOR, status: "me" } };
     for (const m of saved?.members ?? []) if (m.pid !== meId) members[m.pid] = { ...m };
     const candidates: Record<string, Candidate> = {};
-    for (const c of saved?.candidates ?? []) candidates[c.pid] = { pid: c.pid, name: c.name, ev: { matches: 0, misses: 0, days: [], first: 0, last: 0 }, verdict: "no", verified: false, lastSeen: 0 };
+    for (const c of saved?.candidates ?? []) candidates[c.pid] = { pid: c.pid, name: c.name, ev: emptyEvidence(), verdict: "no", verified: false, lastSeen: 0 };
     this.state = {
       meId, sessionStart: saved?.sessionMode === "manual" ? saved.sessionStart : 0, sessionMode: saved?.sessionMode ?? "auto",
       autoAdd: saved?.autoAdd ?? true, catches: [], gambles: [], members, candidates, status: "loading", ratePerMin: 0, myMap: null, myDay: null,
@@ -209,7 +209,7 @@ class SessionStore {
       if (m.pid === this.state.meId) continue;
       const cur = this.state.members[m.pid];
       if (cur?.status === "ignored") continue; // you said they're not in your game
-      if (!cur) this.addCrew(m.pid, m.name, true, true);
+      if (!cur) void this.addIfGearFits(m.pid, m.name, true);
       if (m.avatar && !this.state.members[m.pid]?.avatar) this.patchMember(m.pid, { avatar: m.avatar });
     }
     this.joining = false;
@@ -240,7 +240,9 @@ class SessionStore {
   /** a crew, or anyone with a catch this session: the session is stored on the server (and shared with the crew) */
   private canPublish() {
     const s = this.state;
-    return !!s.meId && (this.crewIds().length >= 2 || s.catches.some((c) => !c.sid && c.at >= s.sessionStart));
+    // only while the session is live (a crew catch in the last 45 min): the server ignores anything else anyway
+    const now = Date.now();
+    return !!s.meId && s.catches.some((c) => !c.sid && c.at >= s.sessionStart && now - c.at < 45 * 60_000);
   }
   private async publish() {
     const s = this.state;
@@ -384,8 +386,82 @@ class SessionStore {
     this.persist();
     this.schedulePublish(true);
     void this.loadShared();
-    void this.lookupGear();
+    void this.lookupGear().then(() => this.recheckCrewGear());
 
+  }
+  // ---- gear check: everyone in one game fishes with the same line/rod/sinker upgrades
+  /** this gear can't be from my game: upgrades only go up, so a crewmate's gear sits between mine on my catch
+   *  just before theirs and on my catch just after (this session) */
+  private gearOff(g: { line: number; rod: number; sinker: number } | null | undefined, at: number): boolean {
+    if (!g || g.line == null || g.rod == null || g.sinker == null) return false;
+    if (at < this.state.sessionStart) return false; // from before this session: says nothing about this game
+    type G = { line: number; rod: number; sinker: number; at: number };
+    const start = this.state.sessionStart;
+    const pts: G[] = [];
+    if (this.state.gear && this.state.gear.at >= start) pts.push(this.state.gear);
+    for (const c of this.state.catches) {
+      if (c.pid === this.state.meId && !c.sid && c.at >= start && c.line != null && c.rod != null && c.sinker != null) pts.push({ line: c.line, rod: c.rod, sinker: c.sinker, at: c.at });
+    }
+    let before: G | null = null, after: G | null = null;
+    for (const p of pts) {
+      if (p.at <= at) { if (!before || p.at > before.at) before = p; }
+      else if (!after || p.at < after.at) after = p;
+    }
+    const below = (a: Omit<G, "at">, b: Omit<G, "at">) => a.line < b.line || a.rod < b.rod || a.sinker < b.sinker;
+    return (!!before && below(g, before)) || (!!after && below(after, g));
+  }
+  /** does any of their catches this session carry gear that can't be from my game? Looks at the catches already
+   *  known with gear, plus up to 8 more looked up across the session */
+  private async gearClash(pid: string): Promise<boolean> {
+    const start = this.state.sessionStart;
+    const known = new Map<number, Pt>();
+    for (const [id, p] of this.others.get(pid)?.pts ?? []) if (p.at >= start) known.set(id, p);
+    for (const c of this.state.catches) if (c.pid === pid && !c.sid && c.at >= start) known.set(c.id, pt(c));
+    const geared = () => [...known.values()].filter((p) => p.g);
+    if (geared().some((p) => this.gearOff(p.g, p.at))) return true;
+    let log = [...known.keys()];
+    if (log.length < 8) log = [...new Set([...log, ...(await api.catchesSince(pid, start, 2).catch(() => [])).map((c) => c.id)])];
+    const todo = log.filter((id) => !known.get(id)?.g).sort((a, b) => b - a);
+    const pick = todo.length <= 8 ? todo : Array.from({ length: 8 }, (_, i) => todo[Math.round((i * (todo.length - 1)) / 7)]);
+    await Promise.all(pick.map(async (id) => {
+      const d = await api.catchDetail(id).catch(() => null);
+      if (d && d.line != null && d.at >= start) known.set(id, { at: d.at, map: d.map, day: d.day, g: { line: d.line, rod: d.rod, sinker: d.sinker } });
+    }));
+    return geared().some((p) => this.gearOff(p.g, p.at));
+  }
+  private gearChecking = new Set<string>();
+  private gearRejected = new Map<string, number>();
+  /** auto-add only someone whose gear matches mine (when it can be told); a lobby member who doesn't is removed */
+  private async addIfGearFits(pid: string, name: string, shared: boolean) {
+    if (this.gearChecking.has(pid)) return;
+    const rej = this.gearRejected.get(pid);
+    if (!shared && rej && Date.now() - rej < 30 * 60_000) return;
+    this.gearChecking.add(pid);
+    try {
+      if (await this.gearClash(pid).catch(() => false)) {
+        this.gearRejected.set(pid, Date.now());
+        if (shared) this.ignore(pid);
+        return;
+      }
+      if (this.state.members[pid]?.status === "ignored") return;
+      this.addCrew(pid, name, true, shared);
+    } finally { this.gearChecking.delete(pid); }
+  }
+  /** my new catch gives an "after" reading: auto-added crew whose catches since don't fit my gear are out */
+  private recheckSince(at: number) {
+    for (const m of Object.values(this.state.members)) {
+      if (m.status !== "crew" || !m.auto) continue;
+      const off = this.state.catches.some((x) => x.pid === m.pid && !x.sid && x.at <= at && at - x.at < 30 * 60_000
+        && x.line != null && x.rod != null && x.sinker != null && this.gearOff({ line: x.line, rod: x.rod, sinker: x.sinker }, x.at));
+      if (off) this.ignore(m.pid);
+    }
+  }
+  /** on load: drop auto-added crew whose gear isn't mine */
+  private async recheckCrewGear() {
+    for (const m of Object.values(this.state.members)) {
+      if (m.status !== "crew" || !m.auto) continue;
+      if (await this.gearClash(m.pid).catch(() => false)) this.ignore(m.pid);
+    }
   }
   /** no catch this session carried gear levels: read them from my newest catch */
   private async lookupGear() {
@@ -394,7 +470,9 @@ class SessionStore {
     for (const id of this.mine.keys()) if (id > newest) newest = id;
     if (!newest) return;
     const d = await api.catchDetail(newest, true);
-    if (d) this.noteGear(d.line, d.rod, d.sinker, d.at);
+    if (d) this.noteGear(this.state.meId, d.line, d.rod, d.sinker, d.at);
+    const mp = d ? this.mine.get(d.id) : undefined;
+    if (d && mp && !mp.g) this.mine.set(d.id, { ...mp, g: { line: d.line, rod: d.rod, sinker: d.sinker } });
   }
   private connect() {
     this.es?.close();
@@ -466,7 +544,8 @@ class SessionStore {
     if (rate !== this.state.ratePerMin) this.set({ ratePerMin: rate });
   }
   /** remember the newest line/rod/sinker levels seen on a crew catch */
-  private noteGear(line: number | null | undefined, rod: number | null | undefined, sinker: number | null | undefined, at: number) {
+  private noteGear(pid: string, line: number | null | undefined, rod: number | null | undefined, sinker: number | null | undefined, at: number) {
+    if (pid !== this.state.meId) return; // mine only: a wrongly added stranger mustn't set it
     if (line == null || rod == null || sinker == null) return;
     const g = this.state.gear;
     if (g && g.at >= at) return;
@@ -493,8 +572,14 @@ class SessionStore {
     if (this.isCrew(c.pid)) {
       if (c.at >= this.state.sessionStart) {
         if (live) c.fresh = now;
+        // auto-added, but fishing with other gear than mine: not in my game after all
+        if (c.pid !== this.state.meId && this.state.members[c.pid]?.auto && this.gearOff({ line: raw.linelevel, rod: raw.rodlevel, sinker: raw.sinkerlevel }, c.at)) {
+          this.ignore(c.pid);
+          return;
+        }
         this.addCatches([c]);
-        this.noteGear(raw.linelevel, raw.rodlevel, raw.sinkerlevel, c.at);
+        this.noteGear(c.pid, raw.linelevel, raw.rodlevel, raw.sinkerlevel, c.at);
+        if (c.pid === this.state.meId && c.line != null) this.recheckSince(c.at);
         this.patchMember(c.pid, { upgrades: { line: raw.linelevel, rod: raw.rodlevel, sinker: raw.sinkerlevel }, lastActive: raw.createdAt, ...(c.pid !== this.state.meId ? { name: raw.playername } : {}) });
         this.queuePositions(c.pid);
         this.fillDetails([c.id]);
@@ -566,13 +651,16 @@ class SessionStore {
     }));
   }
   private patchCatch(d: CatchDetail) {
+    // my gear on each catch: crew detection lines candidates' gear up against it
+    const mp = d.pid === this.state.meId ? this.mine.get(d.id) : undefined;
+    if (mp && !mp.g && d.line != null) { this.mine.set(d.id, { ...mp, g: { line: d.line, rod: d.rod, sinker: d.sinker } }); this.rescoreAll(); }
     const i = this.state.catches.findIndex((c) => c.id === d.id);
     if (i < 0) return;
     const c = this.state.catches[i];
     if (c.x != null && c.depth != null && c.mult != null && c.jw != null) return;
     const catches = this.state.catches.slice();
     catches[i] = { ...c, x: d.x ?? c.x, y: d.y ?? c.y, depth: d.depth ?? undefined, mult: d.mult, line: c.line ?? d.line, rod: c.rod ?? d.rod, sinker: c.sinker ?? d.sinker, jw: d.bonus.jw };
-    this.noteGear(d.line, d.rod, d.sinker, d.at);
+    this.noteGear(d.pid, d.line, d.rod, d.sinker, d.at);
     this.set({ catches });
     this.schedulePublish();
   }
@@ -609,7 +697,7 @@ class SessionStore {
       if (d && d.pid !== this.state.meId) {
         if (this.isCrew(d.pid)) this.patchCatch(d);
         else if (this.state.members[d.pid]?.status !== "ignored") {
-          const c: Catch = { id: d.id, pid: d.pid, fish: d.fish, weight: d.weight, map: d.map, day: d.day, bait: d.bait, score: d.score, at: d.at };
+          const c: Catch = { id: d.id, pid: d.pid, fish: d.fish, weight: d.weight, map: d.map, day: d.day, bait: d.bait, score: d.score, at: d.at, line: d.line, rod: d.rod, sinker: d.sinker };
           if (d.map === this.state.myMap || [...this.mine.values()].some((p) => p.map === d.map && p.day === d.day)) {
             if (!seen.has(d.pid)) { seen.add(d.pid); sameSpot++; }
           }
@@ -648,7 +736,7 @@ class SessionStore {
     const cand: Candidate = { pid, name: o.name, ev, verdict: v, verified: prev?.verified || (this.checked.has(pid) && !this.verifying.has(pid)), lastSeen: Math.max(...[...o.pts.values()].map((p) => p.at)) };
     this.set({ candidates: { ...this.state.candidates, [pid]: cand } });
     if (v !== "no" && !cand.verified) this.verify(pid);
-    if (v === "likely" && this.state.autoAdd && this.state.members[pid]?.status !== "ignored") this.addCrew(pid, o.name, true);
+    if (v === "likely" && this.state.autoAdd && this.state.members[pid]?.status !== "ignored") void this.addIfGearFits(pid, o.name, false);
   }
   /** pull a candidate's own catch history and re-score with it: one lookup settles most cases */
   private async verify(pid: string) {
@@ -661,7 +749,8 @@ class SessionStore {
       const log = await api.catchesSince(pid, this.state.sessionStart - 30 * 60_000, 4);
       let o = this.others.get(pid);
       if (!o) this.others.set(pid, (o = { name: this.state.candidates[pid]?.name ?? `Player ${pid}`, pts: new Map() }));
-      log.forEach((c) => o!.pts.set(c.id, pt(fromLog(pid, c))));
+      log.forEach((c) => { if (!o!.pts.get(c.id)?.g) o!.pts.set(c.id, pt(fromLog(pid, c))); });
+      await this.gearAround(pid, log).catch(() => {});
       const prev = this.state.candidates[pid];
       if (prev) this.set({ candidates: { ...this.state.candidates, [pid]: { ...prev, verified: true } } });
       this.verifying.delete(pid);
@@ -669,6 +758,28 @@ class SessionStore {
       if (!this.isCrew(pid) && (this.state.candidates[pid]?.verdict ?? "no") === "no") this.ruledOut.set(pid, Date.now());
       this.persist();
     } catch { /* leave unverified */ } finally { this.verifying.delete(pid); }
+  }
+
+  /** a candidate's gear on their catches either side of each of my upgrades, plus their newest: a few lookups
+   *  that tell whether they upgraded with me (or can't be in my game) */
+  private async gearAround(pid: string, log: ApiLogCatch[]) {
+    const o = this.others.get(pid);
+    if (!o || !log.length) return;
+    const since = this.state.sessionStart - 30 * 60_000;
+    const theirs = log.map((c) => ({ id: c.id, at: Date.parse(c.created_at) })).filter((c) => c.at >= since).sort((a, b) => a.at - b.at);
+    if (!theirs.length) return;
+    const want = new Set<number>([theirs[theirs.length - 1].id]);
+    for (const u of upgrades([...this.mine.values()].filter((p) => p.at >= since))) {
+      const pre = [...theirs].reverse().find((c) => c.at < u.to.at), post = theirs.find((c) => c.at > u.from.at);
+      if (pre) want.add(pre.id);
+      if (post) want.add(post.id);
+    }
+    const ids = [...want].filter((id) => !o.pts.get(id)?.g).slice(0, 8);
+    await Promise.all(ids.map(async (id) => {
+      const d = await api.catchDetail(id).catch(() => null);
+      const p = o.pts.get(id);
+      if (d && p && d.line != null) o.pts.set(id, { ...p, g: { line: d.line, rod: d.rod, sinker: d.sinker } });
+    }));
   }
 
   // ---- members

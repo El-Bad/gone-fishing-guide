@@ -12,6 +12,7 @@ import { Ago } from "./Ago";
 import { LeaderboardModal } from "./LeaderboardModal";
 import { useModal } from "./GambleChart";
 import { OverlayScroll } from "./OverlayScroll";
+import { avatarSrc } from "../util";
 
 type Row = { kind: "catch"; c: Catch; at: number } | { kind: "gamble"; g: Gamble; at: number };
 /** sortable columns; "size" is the # / Percentile order (records first, then how big for its species) */
@@ -148,7 +149,7 @@ export function CatchLog({ catches, gambles, members, initial, onPick, onClose }
 
 const Who = ({ m, pid }: { m?: Member; pid: string }) => (
   <span className="cl-who">
-    {m?.avatar ? <img src={m.avatar} alt="" referrerPolicy="no-referrer" loading="lazy" /> : <i style={{ background: m?.color ?? "#888" }} />}
+    {m?.avatar ? <img src={avatarSrc(m.avatar)} alt="" referrerPolicy="no-referrer" loading="lazy" /> : <i style={{ background: m?.color ?? "#888" }} />}
     <span>{m?.name ?? pid}</span>
   </span>
 );

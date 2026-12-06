@@ -10,7 +10,7 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/gf-api/*", "/gf-img/*", "/lobby", "/sessions", "/session"]
+    "run_worker_first": ["/gf-api/*", "/gf-img/*", "/gf-av/*", "/lobby", "/sessions", "/session"]
   },
   // shared lobbies (worker/lobby.ts creates its tables on first use).
   // Local dev (npm run dev) uses a local copy; this id is the production database.
